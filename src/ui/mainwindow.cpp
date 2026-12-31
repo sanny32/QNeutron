@@ -93,9 +93,23 @@ QFrame *section(const QString &name, QVBoxLayout *&layout)
 
 MainWindow::MainWindow(AppTheme &theme)
 {
-    setWindowTitle("QNeutron — Connections");
+    setSessionPath({});
     resize(1280, 780);
-    menuBar()->addMenu("&File")->addAction("Quit", QKeySequence::Quit, this, &QWidget::close);
+    auto *file = menuBar()->addMenu("&File");
+    file->addAction("New session", this, [this] {
+        if (confirmClose())
+            replaceSession({}, {});
+    });
+    file->addAction("Open session…", QKeySequence::Open, this, [this] {
+        const auto path = QFileDialog::getOpenFileName(this, "Open session", _sessionPath,
+                                                       "QNeutron sessions (*.qns)");
+        if (!path.isEmpty())
+            openSession(path);
+    });
+    file->addAction("Save session", QKeySequence::Save, this, [this] { save(false); });
+    file->addAction("Save session as…", QKeySequence::SaveAs, this, [this] { save(true); });
+    file->addSeparator();
+    file->addAction("Quit", QKeySequence::Quit, this, &QWidget::close);
     auto *menu = menuBar()->addMenu("&Connection");
     auto *add = menu->addAction(AppIcons::icon("add"), "New connection…", this, &MainWindow::configure);
     add->setShortcut(QKeySequence::New);
@@ -222,6 +236,7 @@ ConnectionView *MainWindow::createView()
     auto *view = new ConnectionView;
     _points->addWidget(view);
     _logs->addWidget(view->logs());
+    connect(view, &ConnectionView::namesChanged, this, [this] { setWindowModified(true); });
     connect(view, &ConnectionView::statusChanged, this, [this, view] {
         if (_current == view)
             updateStatus();
@@ -246,14 +261,25 @@ void MainWindow::configure()
 
 void MainWindow::addConnection(const ConnectionSettings &settings)
 {
+    int id = 1;
+    while (_ids.contains(id))
+        ++id;
+    appendConnection({id, settings, {}});
+    setWindowModified(true);
+}
+
+void MainWindow::appendConnection(const SessionConnection &entry)
+{
     auto *view = _views.isEmpty() ? _current : createView();
+    const auto &settings = entry.settings;
+    _ids.insert(entry.id);
     const auto peer = settings.serial ? settings.line.portName
                                       : QString("%1:%2").arg(settings.host).arg(settings.port);
-    const auto name = QString("RTU-%1 (%2)").arg(_nextId++, 2, 10, QChar('0')).arg(peer);
+    const auto name = QString("RTU-%1 (%2)").arg(entry.id, 2, 10, QChar('0')).arg(peer);
     auto *root = new QTreeWidgetItem(_tree, {name});
     root->setSizeHint(0, QSize(220, 32));
     _views.insert(root, view);
-    view->attach(root, settings);
+    view->attach(root, entry);
     _tree->setCurrentItem(root->child(0));
     _tree->scrollToItem(root->child(0));
 }
@@ -291,6 +317,8 @@ void MainWindow::removeConnection()
     if (!view->root() || view->connected())
         return;
     const int index = _tree->indexOfTopLevelItem(view->root());
+    setWindowModified(true);
+    _ids.remove(view->id());
     _views.remove(view->root());
     {
         const QSignalBlocker blocker(_tree);
@@ -324,4 +352,116 @@ void MainWindow::updateStatus()
     _indicator->setPixmap(icon.pixmap(16, 16));
     _state->setText(_current->state());
     _counts->setText(_current->counts());
+}
+
+void MainWindow::setSessionPath(const QString &path)
+{
+    _sessionPath = path;
+    const auto title = path.isEmpty() ? QStringLiteral("Connections") : QFileInfo(path).fileName();
+    setWindowTitle("QNeutron — " + title + "[*]");
+    setWindowModified(false);
+}
+
+bool MainWindow::save(bool saveAs)
+{
+    if (!saveAs && !_sessionPath.isEmpty())
+        return saveSession(_sessionPath);
+
+    QFileDialog dialog(this, "Save session", _sessionPath, "QNeutron sessions (*.qns)");
+    dialog.setAcceptMode(QFileDialog::AcceptSave);
+    dialog.setDefaultSuffix("qns");
+    return dialog.exec() == QDialog::Accepted && saveSession(dialog.selectedFiles().first());
+}
+
+bool MainWindow::saveSession(const QString &path)
+{
+    SessionFile::Connections entries;
+    for (int i = 0; i < _tree->topLevelItemCount(); ++i)
+        entries.append(_views.value(_tree->topLevelItem(i))->snapshot());
+    QString error;
+    if (!SessionFile::write(path, entries, error)) {
+        QMessageBox::warning(this, "Cannot save session", error);
+        return false;
+    }
+    setSessionPath(path);
+    return true;
+}
+
+bool MainWindow::openSession(const QString &path)
+{
+    SessionFile::Connections entries;
+    QString error;
+    auto read = [&] {
+        if (SessionFile::read(path, entries, error))
+            return true;
+        QMessageBox::warning(this, "Cannot open session", error);
+        return false;
+    };
+    const bool modified = isWindowModified();
+    if (!read() || !confirmClose())
+        return false;
+    // Save or Save As may have just replaced the file we validated.
+    if (modified && !isWindowModified() && QFileInfo(_sessionPath) == QFileInfo(path) && !read())
+        return false;
+    replaceSession(path, entries);
+    return true;
+}
+
+bool MainWindow::confirmClose()
+{
+    bool connected = false;
+    for (auto *view : std::as_const(_views))
+        connected |= view->connected();
+    if (!isWindowModified() && !connected)
+        return true;
+    QMessageBox prompt(QMessageBox::Question, "Close session",
+                       isWindowModified() ? "Save changes to the current session?" : "Close the current session?",
+                       QMessageBox::Cancel, this);
+    if (connected)
+        prompt.setInformativeText("All active connections in this session will be disconnected.");
+    if (isWindowModified()) {
+        prompt.addButton(QMessageBox::Save);
+        prompt.addButton(QMessageBox::Discard);
+        prompt.setDefaultButton(QMessageBox::Save);
+    } else {
+        prompt.addButton(QMessageBox::Close);
+        prompt.setDefaultButton(QMessageBox::Cancel);
+    }
+    const int choice = prompt.exec();
+    if (choice == QMessageBox::Save)
+        return save(false);
+    return choice == QMessageBox::Discard || choice == QMessageBox::Close;
+}
+
+void MainWindow::closeEvent(QCloseEvent *event)
+{
+    if (!confirmClose()) {
+        event->ignore();
+        return;
+    }
+    for (auto *view : std::as_const(_views))
+        view->closeConnection();
+    event->accept();
+}
+
+void MainWindow::replaceSession(const QString &path, const SessionFile::Connections &entries)
+{
+    for (auto *view : std::as_const(_views))
+        view->closeConnection();
+    _views.clear();
+    _ids.clear();
+    _tree->clear();
+    _current = nullptr;
+    while (_points->count()) {
+        delete _logs->widget(0);
+        delete _points->widget(0);
+    }
+    _current = createView();
+    for (const auto &entry : entries)
+        appendConnection(entry);
+    if (!entries.isEmpty())
+        _tree->setCurrentItem(_tree->topLevelItem(0)->child(0));
+    statusBar()->clearMessage();
+    setSessionPath(path);
+    updateStatus();
 }

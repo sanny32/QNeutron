@@ -1,5 +1,7 @@
 add_library(qneutron_core STATIC
     data/statuskind.h
+    data/sessionfile.h
+    data/sessionfile.cpp
     formatters/reading.cpp
     formatters/reading.h
     iec60870/connectionsettings.h

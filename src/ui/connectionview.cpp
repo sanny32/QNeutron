@@ -116,8 +116,10 @@ ConnectionView::ConnectionView()
     _points->setColumnWidth(Cause, 145);
     _points->setColumnWidth(Timestamp, 180);
     connect(_points, &QTableWidget::itemChanged, this, [this](QTableWidgetItem *item) {
-        if (item->column() == Name && _points->item(item->row(), Timestamp))
+        if (item->column() == Name && _points->item(item->row(), Timestamp)) {
             filterRow(item->row());
+            emit namesChanged();
+        }
     });
     layout->addWidget(_points);
     _logs = new QTabWidget(this);
@@ -155,14 +157,35 @@ ConnectionView::ConnectionView()
     });
 }
 
-void ConnectionView::attach(QTreeWidgetItem *root, const ConnectionSettings &settings)
+void ConnectionView::attach(QTreeWidgetItem *root, const SessionConnection &connection)
 {
     _root = root;
-    _settings = settings;
-    _ca = settings.ca;
+    _id = connection.id;
+    _settings = connection.settings;
+    _ca = _settings.ca;
     station(_ca);
+    const QSignalBlocker blocker(_points);
+    for (auto [address, name] : connection.names.asKeyValueRange()) {
+        const auto [ca, ioa] = address;
+        const int row = pointRow(ca, ioa);
+        _points->item(row, Name)->setText(name);
+        filterRow(row);
+    }
     _root->setExpanded(true);
     updateIcon();
+}
+
+SessionConnection ConnectionView::snapshot() const
+{
+    SessionConnection result{_id, _settings, {}};
+    for (int row = 0; row < _points->rowCount(); ++row) {
+        const auto name = _points->item(row, Name)->text();
+        if (!name.isEmpty()) {
+            const auto *cell = _points->item(row, IOA);
+            result.names.insert({cell->data(Qt::UserRole).value<quint16>(), cell->text().toUInt()}, name);
+        }
+    }
+    return result;
 }
 
 void ConnectionView::open()
@@ -247,6 +270,8 @@ void ConnectionView::setReady(bool active)
     if (_ready && !active) {
         const auto icon = AppIcons::statusDot(StatusKind::Inactive);
         for (int row = 0; row < _points->rowCount(); ++row) {
+            if (_points->item(row, Timestamp)->text().isEmpty())
+                continue;
             auto *quality = _points->item(row, Quality);
             quality->setText("Stale");
             quality->setIcon(icon);
@@ -292,6 +317,20 @@ QTreeWidgetItem *ConnectionView::station(quint16 ca)
     return _stations.value(ca);
 }
 
+int ConnectionView::pointRow(quint16 ca, quint32 ioa)
+{
+    const quint64 key = (quint64(ca) << 32) | ioa;
+    const auto found = _rows.constFind(key);
+    if (found != _rows.cend())
+        return found.value();
+    station(ca);
+    const int row = _points->rowCount();
+    _rows.insert(key, row);
+    writeRow(_points, row, {QString::number(ioa), {}, {}, {}, "No data", {}, {}}, Name);
+    _points->item(row, IOA)->setData(Qt::UserRole, ca);
+    return row;
+}
+
 void ConnectionView::receive(const QIecAsdu &a)
 {
     if (a.cause.test || a.cause.negative || !a.commonAddress || a.commonAddress == 65535)
@@ -301,17 +340,13 @@ void ConnectionView::receive(const QIecAsdu &a)
         const auto point = reading(object);
         if (point.value.isEmpty())
             continue;
-        station(a.commonAddress);
         if (_types->findText(type) < 0)
             _types->addItem(type);
-        quint64 key = (quint64(a.commonAddress) << 32) | object.address;
-        int row = _rows.value(key, _points->rowCount());
-        _rows.insert(key, row);
+        const int row = pointRow(a.commonAddress, object.address);
         writeRow(_points, row, {QString::number(object.address), QString(), type, point.value, point.status,
                                 QIec::toString(a.cause.value()), timeTag(object)}, Name);
         const auto kind = point.status == "Good" ? StatusKind::Good : StatusKind::Warning;
         _points->item(row, Quality)->setIcon(AppIcons::statusDot(kind));
-        _points->item(row, IOA)->setData(Qt::UserRole, a.commonAddress);
         filterRow(row);
     }
 }

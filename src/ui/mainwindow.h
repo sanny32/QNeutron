@@ -1,7 +1,8 @@
 #pragma once
 
-#include "iec60870/connectionsettings.h"
+#include "data/sessionfile.h"
 #include <QMainWindow>
+#include <QSet>
 
 class AppTheme;
 class ConnectionView;
@@ -19,7 +20,18 @@ public:
     void openConnection(const ConnectionSettings &settings);
     void closeConnection();
 
+    bool openSession(const QString &path);
+    bool saveSession(const QString &path);
+
+protected:
+    void closeEvent(QCloseEvent *event) override;
+
 private:
+    bool confirmClose();
+    bool save(bool saveAs);
+    void replaceSession(const QString &path, const SessionFile::Connections &entries);
+    void setSessionPath(const QString &path);
+    void appendConnection(const SessionConnection &entry);
     void configure();
     ConnectionView *createView();
     void selectItem(QTreeWidgetItem *item);
@@ -39,5 +51,6 @@ private:
     QLabel *_counts;
     QHash<QTreeWidgetItem *, ConnectionView *> _views;
     ConnectionView *_current = nullptr;
-    int _nextId = 1;
+    QString _sessionPath;
+    QSet<int> _ids;
 };

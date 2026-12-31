@@ -1,6 +1,7 @@
 #pragma once
 
 #include "iec60870/connectioncontroller.h"
+#include "data/sessionfile.h"
 #include <QWidget>
 
 class QComboBox;
@@ -14,7 +15,8 @@ class ConnectionView : public QWidget
     Q_OBJECT
 public:
     ConnectionView();
-    void attach(QTreeWidgetItem *root, const ConnectionSettings &settings);
+    void attach(QTreeWidgetItem *root, const SessionConnection &connection);
+    SessionConnection snapshot() const;
     void selectStation(quint16 ca);
     void open();
     void interrogate();
@@ -22,6 +24,7 @@ public:
     void sendCommand();
     void updateIcon();
 
+    int id() const { return _id; }
     QTabWidget *logs() const { return _logs; }
     QTreeWidgetItem *root() const { return _root; }
     const ConnectionSettings &settings() const { return _settings; }
@@ -32,6 +35,7 @@ public:
     void closeConnection() { _connection.close(); }
 
 signals:
+    void namesChanged();
     void statusChanged();
     void countsChanged();
     void message(const QString &text);
@@ -42,10 +46,12 @@ private:
     void logEvent(const QString &message);
     void logFrame(const QByteArray &frame, bool incoming);
     void receive(const QIecAsdu &asdu);
+    int pointRow(quint16 ca, quint32 ioa);
     void filter();
     void filterRow(int row);
     QTreeWidgetItem *station(quint16 ca);
 
+    int _id = 0;
     ConnectionSettings _settings;
     ConnectionController _connection;
     QTreeWidgetItem *_root = nullptr;

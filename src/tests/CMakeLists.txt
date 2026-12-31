@@ -21,3 +21,8 @@ add_executable(test_connections test_connections.cpp ../app/resources.qrc)
 target_link_libraries(test_connections PRIVATE qneutron_ui)
 add_test(NAME connections COMMAND test_connections -platform offscreen)
 set_tests_properties(connections PROPERTIES TIMEOUT 20 LABELS integration)
+
+add_executable(test_session test_session.cpp ../app/resources.qrc)
+target_link_libraries(test_session PRIVATE qneutron_ui)
+add_test(NAME session COMMAND test_session -platform offscreen)
+set_tests_properties(session PROPERTIES TIMEOUT 15)
