@@ -33,12 +33,14 @@ private:
     void setSessionPath(const QString &path);
     void appendConnection(const SessionConnection &entry);
     void configure();
+    void editConnection();
     ConnectionView *createView();
     void selectItem(QTreeWidgetItem *item);
     void removeConnection();
     void updateStatus();
 
     QAction *_toggle;
+    QAction *_edit;
     QAction *_remove;
     QAction *_interrogate;
     QAction *_clock;

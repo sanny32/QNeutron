@@ -16,6 +16,7 @@ class ConnectionView : public QWidget
 public:
     ConnectionView();
     void attach(QTreeWidgetItem *root, const SessionConnection &connection);
+    void applySettings(const ConnectionSettings &settings);
     SessionConnection snapshot() const;
     void selectStation(quint16 ca);
     void open();
@@ -29,7 +30,8 @@ public:
     QTreeWidgetItem *root() const { return _root; }
     const ConnectionSettings &settings() const { return _settings; }
     bool connected() const { return _connection.hasEndpoint(); }
-    bool canRequest() const { return _ready && !_connection.busy(); }
+    bool busy() const { return _connection.busy(); }
+    bool canRequest() const { return _ready && !busy(); }
     QString state() const { return _state; }
     QString counts() const { return _counts; }
     void closeConnection() { _connection.close(); }

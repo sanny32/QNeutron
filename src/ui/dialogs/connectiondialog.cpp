@@ -23,7 +23,9 @@ ConnectionDialog::ConnectionDialog(const ConnectionSettings &initial, QWidget *p
         return box;
     };
     auto *port = spin("TCP port", initial.port, 65535);
+    port->setObjectName("tcpPort");
     auto *device = new QComboBox;
+    device->setObjectName("serialPort");
     device->setEditable(true);
     for (const auto &info : QSerialPortInfo::availablePorts())
         device->addItem(info.portName());
@@ -31,10 +33,13 @@ ConnectionDialog::ConnectionDialog(const ConnectionSettings &initial, QWidget *p
         device->setCurrentText(initial.line.portName);
     form->addRow("Serial port", device);
     auto *baud = spin("Baud rate", initial.line.baudRate, 4000000);
+    baud->setObjectName("baudRate");
     auto *link = spin("Link address", initial.line.linkAddress, 254);
+    link->setObjectName("linkAddress");
     link->setMinimum(0);
     link->setValue(initial.line.linkAddress);
     auto *ca = spin("Common address", initial.ca, 65534);
+    ca->setObjectName("commonAddress");
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     buttons->button(QDialogButtonBox::Ok)->setProperty(AppStyle::accentProperty, "primary");
     form->addRow(buttons);

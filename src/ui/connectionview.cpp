@@ -162,6 +162,9 @@ void ConnectionView::attach(QTreeWidgetItem *root, const SessionConnection &conn
     _root = root;
     _id = connection.id;
     _settings = connection.settings;
+    const auto peer = _settings.serial ? _settings.line.portName
+                                       : QString("%1:%2").arg(_settings.host).arg(_settings.port);
+    _root->setText(0, QString("RTU-%1 (%2)").arg(_id, 2, 10, QChar('0')).arg(peer));
     _ca = _settings.ca;
     station(_ca);
     const QSignalBlocker blocker(_points);
@@ -173,6 +176,29 @@ void ConnectionView::attach(QTreeWidgetItem *root, const SessionConnection &conn
     }
     _root->setExpanded(true);
     updateIcon();
+}
+
+void ConnectionView::applySettings(const ConnectionSettings &settings)
+{
+    Q_ASSERT(!connected());
+    auto entry = snapshot();
+    entry.settings = settings;
+    const auto previous = targetName(_settings.ca);
+
+    // Keep names at their original CA/IOA, never reuse live values for a new endpoint.
+    _points->setRowCount(0);
+    _rows.clear();
+    _types->clear();
+    _types->addItem("All types");
+    _search->clear();
+    _counts.clear();
+    _stations.clear();
+    qDeleteAll(_root->takeChildren());
+    attach(_root, entry);
+    const auto change = QString("Settings changed: %1 → %2").arg(previous, targetName(_ca));
+    logEvent(change);
+    if (_traffic->rowCount())
+        appendLog(_traffic, {now(), {}, {}, {}, {}, change});
 }
 
 SessionConnection ConnectionView::snapshot() const

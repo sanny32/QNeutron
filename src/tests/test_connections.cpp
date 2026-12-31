@@ -66,6 +66,9 @@ int main(int argc, char **argv)
     auto *gi = window.findChild<QAction *>("generalInterrogation");
     auto *clock = window.findChild<QAction *>("clockSync");
     auto *toggle = window.findChild<QAction *>("toggleConnection");
+    auto *edit = window.findChild<QAction *>("editConnection");
+    if (!edit || edit->isEnabled())
+        return 16;
     auto *remove = window.findChild<QAction *>("removeConnection");
     ConnectionSettings settings;
     settings.ca = 42;
@@ -83,6 +86,8 @@ int main(int argc, char **argv)
     auto *pointsA = a->findChild<QTableWidget *>("points");
     auto *pointsB = b->findChild<QTableWidget *>("points");
     gi->trigger();
+    if (edit->isEnabled())
+        return 17;
     tree->setCurrentItem(a->root()->child(0));
     if (!gi->isEnabled() || b->canRequest() || !a->logs()->isVisible())
         return 4;
@@ -123,6 +128,48 @@ int main(int argc, char **argv)
     gi->trigger();
     if (!waitFor([&] { return b->canRequest() && pointsB->item(0, 4)->text() == "Good"; }))
         return 15;
+    Station replacement;
+    if (!replacement.start(true) || !edit->isEnabled())
+        return 18;
+    pointsB->item(0, 1)->setText("Second");
+    auto changePort = [&](bool apply) {
+        QTimer::singleShot(0, [&, apply] {
+            auto *dialog = QApplication::activeModalWidget();
+            auto *port = dialog->findChild<QSpinBox *>("tcpPort");
+            if (!port || port->value() != second.server.serverPort())
+                qFatal("Expected the selected RTU's TCP port");
+            port->setValue(replacement.server.serverPort());
+            QTimer::singleShot(0, [apply] {
+                auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                if (!box)
+                    qFatal("Expected a disconnect prompt");
+                for (auto *button : box->buttons()) {
+                    if (box->buttonRole(button) == (apply ? QMessageBox::AcceptRole : QMessageBox::RejectRole)) {
+                        button->click();
+                        return;
+                    }
+                }
+                qFatal("Missing disconnect prompt button");
+            });
+            dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+        });
+        edit->trigger();
+    };
+    changePort(false);
+    if (!b->canRequest() || b->settings().port != second.server.serverPort())
+        return 19;
+    changePort(true);
+    if (b->connected() || !hasClock(b) || !a->canRequest() || b->settings().port != replacement.server.serverPort()
+        || !b->root()->text(0).contains(QString::number(replacement.server.serverPort()))
+        || pointsB->item(0, 1)->text() != "Second" || !pointsB->item(0, 3)->text().isEmpty())
+        return 20;
+    toggle->trigger();
+    if (!waitFor([&] { return b->canRequest(); }))
+        return 21;
+    gi->trigger();
+    if (!waitFor([&] { return b->canRequest() && replacement.requests == 1; })
+        || pointsB->item(0, 3)->text() != "On" || second.requests != 2)
+        return 22;
     toggle->trigger();
     remove->trigger();
     if (tree->topLevelItemCount() != 1 || !a->isVisible() || !pointsA->isRowHidden(0)

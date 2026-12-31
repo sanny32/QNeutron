@@ -120,6 +120,8 @@ MainWindow::MainWindow(AppTheme &theme)
             _current->open();
     });
     _toggle->setObjectName("toggleConnection");
+    _edit = menu->addAction("Edit connection…", this, &MainWindow::editConnection);
+    _edit->setObjectName("editConnection");
     _remove = menu->addAction("Remove connection", this, &MainWindow::removeConnection);
     _remove->setObjectName("removeConnection");
     menu->addSeparator();
@@ -197,6 +199,7 @@ MainWindow::MainWindow(AppTheme &theme)
         if (auto *item = _tree->itemAt(pos)) {
             _tree->setCurrentItem(item);
             context.addAction(_toggle);
+            context.addAction(_edit);
             context.addAction(_remove);
         }
         context.exec(_tree->viewport()->mapToGlobal(pos));
@@ -259,6 +262,39 @@ void MainWindow::configure()
         openConnection(dialog.settings());
 }
 
+void MainWindow::editConnection()
+{
+    auto *view = _current;
+    if (!view->root() || view->busy())
+        return;
+
+    ConnectionDialog dialog(view->settings(), this);
+    dialog.setWindowTitle("Edit connection");
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    const auto settings = dialog.settings();
+    if (view->settings().matches(settings))
+        return;
+
+    if (view->connected()) {
+        QMessageBox prompt(QMessageBox::Question, "Edit connection",
+                           "Disconnect " + view->root()->text(0) + " and apply these settings?",
+                           QMessageBox::Cancel, this);
+        prompt.setTextFormat(Qt::PlainText);
+        prompt.setInformativeText("Use Connect to start the connection with the new settings.");
+        auto *apply = prompt.addButton("Disconnect and apply", QMessageBox::AcceptRole);
+        prompt.setDefaultButton(QMessageBox::Cancel);
+        prompt.exec();
+        if (prompt.clickedButton() != apply)
+            return;
+        view->closeConnection();
+    }
+    view->applySettings(settings);
+    _tree->setCurrentItem(view->root()->child(0));
+    statusBar()->clearMessage();
+    setWindowModified(true);
+}
+
 void MainWindow::addConnection(const ConnectionSettings &settings)
 {
     int id = 1;
@@ -271,12 +307,8 @@ void MainWindow::addConnection(const ConnectionSettings &settings)
 void MainWindow::appendConnection(const SessionConnection &entry)
 {
     auto *view = _views.isEmpty() ? _current : createView();
-    const auto &settings = entry.settings;
     _ids.insert(entry.id);
-    const auto peer = settings.serial ? settings.line.portName
-                                      : QString("%1:%2").arg(settings.host).arg(settings.port);
-    const auto name = QString("RTU-%1 (%2)").arg(entry.id, 2, 10, QChar('0')).arg(peer);
-    auto *root = new QTreeWidgetItem(_tree, {name});
+    auto *root = new QTreeWidgetItem(_tree);
     root->setSizeHint(0, QSize(220, 32));
     _views.insert(root, view);
     view->attach(root, entry);
@@ -345,6 +377,7 @@ void MainWindow::updateStatus()
 {
     _toggle->setText(_current->connected() ? "Disconnect" : "Connect");
     _toggle->setEnabled(_current->root());
+    _edit->setEnabled(_current->root() && !_current->busy());
     _remove->setEnabled(_current->root() && !_current->connected());
     for (auto *action : {_interrogate, _clock, _command})
         action->setEnabled(_current->canRequest());
