@@ -1,0 +1,13 @@
+add_executable(test_reading test_reading.cpp)
+target_link_libraries(test_reading PRIVATE qneutron_core)
+add_test(NAME reading COMMAND test_reading)
+
+add_executable(test_mainwindow test_mainwindow.cpp ../app/resources.qrc)
+target_link_libraries(test_mainwindow PRIVATE qneutron_ui)
+add_test(NAME startup COMMAND test_mainwindow -platform offscreen --offline)
+add_test(NAME workspace COMMAND test_mainwindow -platform offscreen)
+set_tests_properties(workspace PROPERTIES TIMEOUT 15 LABELS integration)
+
+add_executable(test_trafficdecoder test_trafficdecoder.cpp)
+target_link_libraries(test_trafficdecoder PRIVATE qneutron_core)
+add_test(NAME trafficdecoder COMMAND test_trafficdecoder)

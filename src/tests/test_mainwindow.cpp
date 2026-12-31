@@ -1,0 +1,180 @@
+#include "mainwindow.h"
+#include "dialogs/connectiondialog.h"
+#include <QDialogButtonBox>
+#include <QPushButton>
+#include <QPainter>
+#include <QStyleOptionButton>
+#include <QComboBox>
+#include <QApplication>
+#include <QTableWidget>
+#include <QTreeWidget>
+#include <QLineEdit>
+#include "apptheme.h"
+#include "style/appstyle.h"
+#include "style/apppalette.h"
+#include <QAction>
+#include <QMenu>
+#include <QToolButton>
+#include <QSettings>
+#include <QTemporaryDir>
+#include <QTimer>
+#include <QtIec104/qiec104server.h>
+#include <QtIec104/qiec104serversession.h>
+#include <QtIec60870Core/qiecslaveapplication.h>
+
+int main(int argc, char **argv)
+{
+    QApplication app(argc, argv);
+    QTemporaryDir settingsDir;
+    if (!settingsDir.isValid())
+        return 7;
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDir.path());
+    app.setOrganizationName("QNeutronTests");
+    app.setStyle(new AppStyle);
+    AppTheme theme;
+    theme.applySavedMode();
+    MainWindow window(theme);
+    auto *gi = window.findChild<QAction *>("generalInterrogation");
+    auto *table = window.findChild<QTableWidget *>("points");
+    if (!gi || !table || table->rowCount() || gi->isEnabled())
+        return 5;
+    if (app.arguments().contains("--offline")) {
+        window.show();
+        app.processEvents();
+        auto *button = window.findChild<QToolButton *>("themeButton");
+        if (!button || button->icon().isNull() || !button->menu() || button->menu()->actions().size() != 3)
+            return 8;
+        auto *controller = window.findChild<ConnectionController *>();
+        auto *tree = window.findChild<QTreeWidget *>();
+        auto *search = window.findChild<QLineEdit *>("pointSearch");
+        if (!controller || !tree || !search)
+            return 12;
+        if (window.focusWidget() != tree)
+            return 19;
+        auto *connectButton = window.findChild<QPushButton *>();
+        if (!connectButton)
+            return 20;
+        auto renderButton = [connectButton](QStyle::State state) {
+            QStyleOptionButton option;
+            option.initFrom(connectButton);
+            option.state = QStyle::State_Enabled | state;
+            option.features = QStyleOptionButton::Flat;
+            option.icon = connectButton->icon();
+            option.iconSize = connectButton->iconSize();
+            option.text = connectButton->text();
+            QImage image(option.rect.size(), QImage::Format_ARGB32_Premultiplied);
+            image.fill(Qt::transparent);
+            QPainter painter(&image);
+            connectButton->style()->drawControl(QStyle::CE_PushButton, &option, &painter, connectButton);
+            painter.end();
+            return image;
+        };
+        const auto idle = renderButton(QStyle::State_None);
+        const auto hover = renderButton(QStyle::State_MouseOver);
+        if (renderButton(QStyle::State_HasFocus) != idle || idle == hover
+            || renderButton(QStyle::State_Sunken) == hover)
+            return 21;
+        auto *root = new QTreeWidgetItem(tree, {"RTU-01 (192.168.1.10:2404)"});
+        root->setExpanded(true);
+        QIecAsdu sample;
+        sample.commonAddress = 1;
+        sample.typeId = QIecTypeId::M_SP_NA_1;
+        sample.cause.code = QIecCause::Spontaneous;
+        sample.objects.append({1001, QIecSinglePoint{true, {}}, {}});
+        sample.objects.append({1002, QIecSinglePoint{false, {}}, {}});
+        controller->asduReceived(sample);
+        if (table->rowCount() != 2 || !(table->item(0, 1)->flags() & Qt::ItemIsEditable))
+            return 13;
+        table->item(0, 1)->setText("Local mode");
+        controller->asduReceived(sample);
+        search->setText("LOCAL");
+        if (table->isRowHidden(0) || !table->isRowHidden(1) || table->item(0, 1)->text() != "Local mode")
+            return 14;
+        search->clear();
+        controller->frameTransferred(QByteArray::fromHex("680e0000000064010600010000000014"), false);
+        controller->frameTransferred(QByteArray::fromHex("680e00000200010103000100e9030001"), true);
+        controller->readyChanged(true);
+        tree->setCurrentItem(root->child(0));
+        if (!gi->isEnabled() || table->item(0, 4)->icon().isNull())
+            return 15;
+        table->item(1, 1)->setText("Interlock active");
+        const auto actions = button->menu()->actions();
+        for (int i : {2, 1, 0}) {
+            actions[i]->trigger();
+            app.processEvents();
+            if (!actions[i]->isChecked() || theme.mode() != AppTheme::Mode(i))
+                return 9;
+            if (i && AppPalette::isDark(table->palette()) != (i == 2))
+                return 10;
+            if (i) {
+                ConnectionDialog dialog({}, &window);
+                dialog.show();
+                app.processEvents();
+                auto *box = dialog.findChild<QDialogButtonBox *>();
+                auto *ok = box->button(QDialogButtonBox::Ok);
+                auto *host = dialog.findChild<QLineEdit *>("host");
+                host->setFocus();
+                app.processEvents();
+                const auto image = ok->grab().toImage();
+                if (image.pixelColor(image.width() / 4, image.height() / 4)
+                    != image.pixelColor(image.width() / 4, image.height() * 3 / 4))
+                    return 16;
+                host->clear();
+                if (ok->isEnabled())
+                    return 17;
+                dialog.findChild<QComboBox *>("protocol")->setCurrentIndex(1);
+                app.processEvents();
+                if (host->isVisible())
+                    return 18;
+            }
+            AppTheme restored;
+            restored.applySavedMode();
+            if (restored.mode() != theme.mode())
+                return 11;
+        }
+        return window.isVisible() && table->isVisible() ? 0 : 6;
+    }
+    QIec104Server server;
+    QObject::connect(&server, &QIec104Server::errorOccurred, [](const QString &error) {
+        qWarning() << error;
+    });
+    QObject::connect(&server, &QIec104Server::sessionOpened, [](QIec104ServerSession *session) {
+        QIecAsduValidator validator;
+        validator.profile = QIecAsduValidator::Profile::Iec104;
+        auto *slave = new QIecSlaveApplication(*session, 42, validator, session);
+        QObject::connect(slave, &QIecSlaveApplication::interrogationRequested,
+                         [slave](quint64 id, quint8, quint8) {
+            QIecAsdu points;
+            points.typeId = QIecTypeId::M_SP_NA_1;
+            points.objects.append({100, QIecSinglePoint{true, {}}, {}});
+            points.objects.append({101, QIecSinglePoint{false, {}}, {}});
+            if (!slave->respondToInterrogation(id, {points}))
+                QCoreApplication::exit(2);
+        });
+    });
+    server.listen(QHostAddress::LocalHost, 0);
+    if (!server.isListening())
+        return 1;
+    ConnectionSettings settings;
+    settings.ca = 42;
+    settings.port = server.serverPort();
+    bool sent = false;
+    QTimer poll;
+    QObject::connect(&poll, &QTimer::timeout, [&] {
+        if (!sent && gi->isEnabled()) {
+            sent = true;
+            gi->trigger();
+        }
+        if (table->rowCount() == 2) {
+            bool ok = !table->isRowHidden(0) && table->item(0, 0)->text() == "100"
+                && table->item(0, 3)->text() == "On" && table->item(1, 3)->text() == "Off";
+            window.closeConnection();
+            app.exit(ok && !gi->isEnabled() ? 0 : 3);
+        }
+    });
+    poll.start(20);
+    window.openConnection(settings);
+    QTimer::singleShot(5000, [] { QCoreApplication::exit(4); });
+    return app.exec();
+}
