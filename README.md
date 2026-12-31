@@ -28,12 +28,15 @@ Use `-Help` (PowerShell) or `--help` (Bash) to list all options.
 See [BUILDING.md](BUILDING.md) for dependency installation, offline builds,
 testing and installation paths.
 
-### Manual CMake configuration
+### Manual CMake build
 
-Configure the project from the repository root.
+Run these commands from the repository root. Replace `/path/to/Qt/6.9/<kit>`
+with the path to your Qt kit.
 
 ```sh
-cmake -S src -B build
+cmake -S src -B build -DCMAKE_PREFIX_PATH=/path/to/Qt/6.9/<kit> -DQNEUTRON_BUILD_TESTS=ON
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
 ```
 
 | Option | Default | Description |
