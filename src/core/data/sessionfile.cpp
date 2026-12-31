@@ -13,6 +13,8 @@ QJsonObject encode(const SessionConnection &connection)
 {
     const auto &s = connection.settings;
     QJsonObject entry{{"id", connection.id}, {"protocol", s.serial ? 101 : 104}, {"ca", s.ca}};
+    if (!s.name.isEmpty())
+        entry["name"] = s.name;
     if (s.serial) {
         entry["serialPort"] = s.line.portName;
         entry["baudRate"] = s.line.baudRate;
@@ -21,6 +23,11 @@ QJsonObject encode(const SessionConnection &connection)
         entry["host"] = s.host;
         entry["port"] = s.port;
     }
+    QJsonArray stations;
+    for (auto [ca, name] : connection.stations.asKeyValueRange())
+        stations.append(QJsonObject{{"ca", ca}, {"name", name}});
+    if (!stations.isEmpty())
+        entry["stations"] = stations;
     QJsonArray names;
     for (auto [address, name] : connection.names.asKeyValueRange())
         names.append(QJsonObject{{"ca", address.first}, {"ioa", int(address.second)}, {"name", name}});
@@ -36,6 +43,9 @@ bool decode(const QJsonObject &entry, SessionConnection &connection)
     connection.id = entry["id"].toInt();
     if (connection.id < 1 || ca < 1 || ca > 65534 || !entry["points"].isArray())
         return false;
+    if (entry.contains("name") && !entry["name"].isString())
+        return false;
+    s.name = entry["name"].toString().trimmed();
     s.ca = ca;
     if (protocol == 101) {
         s.serial = true;
@@ -54,6 +64,17 @@ bool decode(const QJsonObject &entry, SessionConnection &connection)
         s.port = port;
     } else {
         return false;
+    }
+    if (entry.contains("stations") && !entry["stations"].isArray())
+        return false;
+    const auto stations = entry["stations"].toArray();
+    for (const auto &value : stations) {
+        const auto station = value.toObject();
+        const int address = station["ca"].toInt();
+        if (address < 1 || address > 65534 || address == ca || connection.stations.contains(address)
+            || (station.contains("name") && !station["name"].isString()))
+            return false;
+        connection.stations.insert(address, station["name"].toString().trimmed());
     }
     const auto points = entry["points"].toArray();
     for (const auto &value : points) {

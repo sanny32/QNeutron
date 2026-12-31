@@ -8,6 +8,8 @@ struct SessionConnection
     int id = 0;
     ConnectionSettings settings;
     QMap<QPair<quint16, quint32>, QString> names;
+    // Explicit secondary CAs, including stations that have never sent a point.
+    QMap<quint16, QString> stations;
 };
 
 namespace SessionFile {

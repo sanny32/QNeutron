@@ -50,6 +50,131 @@ bool waitFor(Predicate done)
     }
     return done();
 }
+
+int sharedConnectionTest(AppTheme &theme)
+{
+    int sockets = 0;
+    QList<quint16> requests;
+    QIec104Server server;
+    QObject::connect(&server, &QIec104Server::sessionOpened, [&](QIec104ServerSession *session) {
+        ++sockets;
+        QObject::connect(session, &QIecEndpoint::asduReceived, [&, session](QIecAsdu a) {
+            if (a.type() != QIecTypeId::C_IC_NA_1)
+                return;
+            requests.append(a.commonAddress);
+            a.cause.code = QIecCause::ActivationConfirmation;
+            session->sendAsdu(a);
+            QIecAsdu data;
+            data.commonAddress = a.commonAddress;
+            data.typeId = QIecTypeId::M_SP_NA_1;
+            data.cause.code = QIecCause::InterrogatedByStation;
+            data.objects.append({100, QIecSinglePoint{a.commonAddress == 1, {}}, {}});
+            session->sendAsdu(data);
+            a.cause.code = QIecCause::ActivationTermination;
+            session->sendAsdu(a);
+        });
+    });
+    server.listen(QHostAddress::LocalHost, 0);
+    QTemporaryDir dir;
+    if (!server.isListening() || !dir.isValid())
+        return 1;
+    const auto path = dir.filePath("shared.qns");
+    MainWindow window(theme);
+    window.show();
+    auto *tree = window.findChild<QTreeWidget *>();
+    auto *gi = window.findChild<QAction *>("generalInterrogation");
+    ConnectionSettings settings;
+    settings.port = server.serverPort();
+    settings.name = "Gateway";
+    window.openConnection(settings);
+    settings.ca = 2;
+    settings.name = "Feeder";
+    window.openConnection(settings);
+    auto *root = tree->topLevelItem(0);
+    if (tree->topLevelItemCount() != 1 || root->childCount() != 2 || tree->currentItem() != root->child(1)
+        || !waitFor([&] { return gi->isEnabled(); }))
+        return 2;
+    auto *points = window.findChild<QTableWidget *>("points");
+    gi->trigger();
+    settings.ca = 1;
+    settings.name.clear();
+    window.openConnection(settings);
+    if (!waitFor([&] { return gi->isEnabled() && points->rowCount() == 1; })
+        || !points->isRowHidden(0) || root->childCount() != 2)
+        return 3;
+    gi->trigger();
+    if (!waitFor([&] { return gi->isEnabled() && points->rowCount() == 2; })
+        || sockets != 1 || requests != QList<quint16>{2, 1} || points->isRowHidden(1)
+        || points->item(1, 3)->text() != "On" || points->item(0, 3)->text() != "Off")
+        return 4;
+    points->item(1, 1)->setText("First");
+    points->item(0, 1)->setText("Second");
+    if (!window.saveSession(path))
+        return 5;
+    settings.ca = 2;
+    window.openConnection(settings);
+    if (window.isWindowModified() || root->childCount() != 2 || points->isRowHidden(0))
+        return 6;
+    auto *addStation = window.findChild<QAction *>("addStation");
+    if (!addStation || !addStation->isEnabled())
+        return 13;
+    QTimer::singleShot(0, [] {
+        auto *dialog = qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
+        dialog->setIntValue(3);
+        dialog->accept();
+    });
+    addStation->trigger();
+    if (!window.isWindowModified() || root->childCount() != 3 || sockets != 1)
+        return 7;
+    window.closeConnection();
+    if (!window.saveSession(path) || !window.openSession(path))
+        return 8;
+    root = tree->topLevelItem(0);
+    if (tree->topLevelItemCount() != 1 || root->childCount() != 3 || gi->isEnabled()
+        || !root->child(1)->text(0).contains("Feeder") || !root->text(0).contains("Gateway"))
+        return 9;
+    auto *view = window.findChild<ConnectionView *>();
+    const auto saved = view->snapshot();
+    if (saved.names.value({1, 100}) != "First" || saved.names.value({2, 100}) != "Second")
+        return 10;
+
+    // Legacy files used one entry per CA, even for the same TCP endpoint.
+    QString error;
+    settings.ca = 1;
+    SessionConnection first{1, settings, {{{1, 100}, "One"}}, {}};
+    settings.ca = 2;
+    SessionConnection second{2, settings, {{{2, 100}, "Two"}}, {}};
+    if (!SessionFile::write(path, {first, second}, error) || !window.openSession(path)
+        || tree->topLevelItemCount() != 1 || tree->topLevelItem(0)->childCount() != 2
+        || window.findChild<ConnectionView *>()->snapshot().names.size() != 2)
+        return 11;
+    settings.ca = 3;
+    settings.port = server.serverPort() == 2404 ? 2405 : 2404;
+    window.addConnection(settings);
+    QTimer::singleShot(0, [&] {
+        auto *dialog = QApplication::activeModalWidget();
+        dialog->findChild<QSpinBox *>("tcpPort")->setValue(server.serverPort());
+        QTimer::singleShot(0, [] {
+            auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            for (auto *button : box->buttons()) {
+                if (box->buttonRole(button) == QMessageBox::AcceptRole) {
+                    button->click();
+                    return;
+                }
+            }
+        });
+        dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+    });
+    window.findChild<QAction *>("editConnection")->trigger();
+    if (tree->topLevelItemCount() != 1 || tree->topLevelItem(0)->childCount() != 3
+        || tree->currentItem()->data(0, Qt::UserRole).toUInt() != 3)
+        return 14;
+    settings.serial = true;
+    settings.line.portName = "TestPort";
+    window.addConnection(settings);
+    window.addConnection(settings);
+    return tree->topLevelItemCount() == 3 && !addStation->isEnabled() ? 0 : 12;
+}
 }
 
 int main(int argc, char **argv)
@@ -57,6 +182,8 @@ int main(int argc, char **argv)
     QApplication app(argc, argv);
     app.setStyle(new AppStyle);
     AppTheme theme;
+    if (app.arguments().contains("--shared"))
+        return sharedConnectionTest(theme);
     Station first, second;
     if (!first.start(true) || !second.start(false))
         return 1;
@@ -100,6 +227,21 @@ int main(int argc, char **argv)
 
     pointsA->item(0, 1)->setText("Breaker");
     a->findChild<QLineEdit *>("pointSearch")->setText("hidden");
+    auto rename = [edit](const QString &name) {
+        QTimer::singleShot(0, [name] {
+            auto *dialog = QApplication::activeModalWidget();
+            dialog->findChild<QLineEdit *>("connectionName")->setText(name);
+            dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+        });
+        edit->trigger();
+    };
+    rename("  Main  ");
+    if (a->root()->text(0) != "Main (" + a->settings().endpoint() + ")" || !a->canRequest()
+        || !pointsA->isRowHidden(0) || pointsA->item(0, 3)->text() != "On" || !b->settings().name.isEmpty())
+        return 23;
+    rename("   ");
+    if (a->root()->text(0) != a->settings().endpoint() || !a->canRequest())
+        return 24;
     tree->setCurrentItem(b->root()->child(0));
     if (!b->isVisible() || !b->logs()->isVisible() || a->logs()->isVisible()
         || !pointsB->item(0, 1)->text().isEmpty() || pointsB->isRowHidden(0))

@@ -31,6 +31,7 @@ private:
     bool save(bool saveAs);
     void replaceSession(const QString &path, const SessionFile::Connections &entries);
     void setSessionPath(const QString &path);
+    ConnectionView *sharedConnection(const ConnectionSettings &settings) const;
     void appendConnection(const SessionConnection &entry);
     void configure();
     void editConnection();
@@ -39,6 +40,7 @@ private:
     void removeConnection();
     void updateStatus();
 
+    QAction *_addStation;
     QAction *_toggle;
     QAction *_edit;
     QAction *_remove;

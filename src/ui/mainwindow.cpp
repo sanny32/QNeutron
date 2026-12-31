@@ -113,6 +113,19 @@ MainWindow::MainWindow(AppTheme &theme)
     auto *menu = menuBar()->addMenu("&Connection");
     auto *add = menu->addAction(AppIcons::icon("add"), "New connection…", this, &MainWindow::configure);
     add->setShortcut(QKeySequence::New);
+    _addStation = menu->addAction("Add station…", this, [this] {
+        auto settings = _current->settings();
+        bool accepted = false;
+        const int ca = QInputDialog::getInt(this, "Add station", "Common address",
+                                            settings.ca == 65534 ? 1 : settings.ca + 1,
+                                            1, 65534, 1, &accepted);
+        if (accepted) {
+            settings.ca = ca;
+            settings.name.clear();
+            addConnection(settings);
+        }
+    });
+    _addStation->setObjectName("addStation");
     _toggle = menu->addAction(AppIcons::icon("link"), "Connect", this, [this] {
         if (_current->connected())
             closeConnection();
@@ -198,6 +211,8 @@ MainWindow::MainWindow(AppTheme &theme)
         context.addAction(add);
         if (auto *item = _tree->itemAt(pos)) {
             _tree->setCurrentItem(item);
+            if (_addStation->isEnabled())
+                context.addAction(_addStation);
             context.addAction(_toggle);
             context.addAction(_edit);
             context.addAction(_remove);
@@ -239,7 +254,7 @@ ConnectionView *MainWindow::createView()
     auto *view = new ConnectionView;
     _points->addWidget(view);
     _logs->addWidget(view->logs());
-    connect(view, &ConnectionView::namesChanged, this, [this] { setWindowModified(true); });
+    connect(view, &ConnectionView::configurationChanged, this, [this] { setWindowModified(true); });
     connect(view, &ConnectionView::statusChanged, this, [this, view] {
         if (_current == view)
             updateStatus();
@@ -257,7 +272,9 @@ ConnectionView *MainWindow::createView()
 
 void MainWindow::configure()
 {
-    ConnectionDialog dialog(_current->settings(), this);
+    auto initial = _current->settings();
+    initial.name.clear();
+    ConnectionDialog dialog(initial, this);
     if (dialog.exec() == QDialog::Accepted)
         openConnection(dialog.settings());
 }
@@ -273,8 +290,34 @@ void MainWindow::editConnection()
     if (dialog.exec() != QDialog::Accepted)
         return;
     const auto settings = dialog.settings();
-    if (view->settings().matches(settings))
+    if (view->settings().sameConnectionParameters(settings)) {
+        if (view->settings().name != settings.name) {
+            view->setConnectionName(settings.name);
+            setWindowModified(true);
+        }
         return;
+    }
+
+    auto *target = sharedConnection(settings);
+    if (target && target != view) {
+        QMessageBox prompt(QMessageBox::Question, "Merge connections",
+                           "Move the stations to " + target->root()->text(0) + "?",
+                           QMessageBox::Cancel, this);
+        prompt.setTextFormat(Qt::PlainText);
+        prompt.setInformativeText("The original connection will be closed and removed, including its logs. "
+                                  "Existing point names on the destination take precedence.");
+        auto *merge = prompt.addButton("Merge", QMessageBox::AcceptRole);
+        prompt.setDefaultButton(QMessageBox::Cancel);
+        prompt.exec();
+        if (prompt.clickedButton() != merge)
+            return;
+        auto entry = view->snapshot();
+        entry.settings = settings;
+        view->closeConnection();
+        removeConnection();
+        appendConnection(entry);
+        return;
+    }
 
     if (view->connected()) {
         QMessageBox prompt(QMessageBox::Question, "Edit connection",
@@ -295,17 +338,30 @@ void MainWindow::editConnection()
     setWindowModified(true);
 }
 
+ConnectionView *MainWindow::sharedConnection(const ConnectionSettings &settings) const
+{
+    for (auto *view : _views)
+        if (view->settings().sharesTcpEndpoint(settings))
+            return view;
+    return nullptr;
+}
+
 void MainWindow::addConnection(const ConnectionSettings &settings)
 {
     int id = 1;
     while (_ids.contains(id))
         ++id;
-    appendConnection({id, settings, {}});
-    setWindowModified(true);
+    appendConnection({id, settings, {}, {}});
 }
 
 void MainWindow::appendConnection(const SessionConnection &entry)
 {
+    if (auto *existing = sharedConnection(entry.settings)) {
+        auto *item = existing->mergeStations(entry);
+        _tree->setCurrentItem(item);
+        _tree->scrollToItem(item);
+        return;
+    }
     auto *view = _views.isEmpty() ? _current : createView();
     _ids.insert(entry.id);
     auto *root = new QTreeWidgetItem(_tree);
@@ -314,12 +370,14 @@ void MainWindow::appendConnection(const SessionConnection &entry)
     view->attach(root, entry);
     _tree->setCurrentItem(root->child(0));
     _tree->scrollToItem(root->child(0));
+    setWindowModified(true);
 }
 
 void MainWindow::openConnection(const ConnectionSettings &settings)
 {
     addConnection(settings);
-    _current->open();
+    if (!_current->connected())
+        _current->open();
 }
 
 void MainWindow::closeConnection()
@@ -375,6 +433,7 @@ void MainWindow::removeConnection()
 
 void MainWindow::updateStatus()
 {
+    _addStation->setEnabled(_current->root() && !_current->settings().serial);
     _toggle->setText(_current->connected() ? "Disconnect" : "Connect");
     _toggle->setEnabled(_current->root());
     _edit->setEnabled(_current->root() && !_current->busy());

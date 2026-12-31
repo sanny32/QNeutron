@@ -118,7 +118,7 @@ ConnectionView::ConnectionView()
     connect(_points, &QTableWidget::itemChanged, this, [this](QTableWidgetItem *item) {
         if (item->column() == Name && _points->item(item->row(), Timestamp)) {
             filterRow(item->row());
-            emit namesChanged();
+            emit configurationChanged();
         }
     });
     layout->addWidget(_points);
@@ -162,20 +162,53 @@ void ConnectionView::attach(QTreeWidgetItem *root, const SessionConnection &conn
     _root = root;
     _id = connection.id;
     _settings = connection.settings;
-    const auto peer = _settings.serial ? _settings.line.portName
-                                       : QString("%1:%2").arg(_settings.host).arg(_settings.port);
-    _root->setText(0, QString("RTU-%1 (%2)").arg(_id, 2, 10, QChar('0')).arg(peer));
+    _root->setText(0, _settings.displayName());
     _ca = _settings.ca;
-    station(_ca);
+    _configuredStations.clear();
+    mergeStations(connection);
+    updateIcon();
+}
+
+QTreeWidgetItem *ConnectionView::mergeStations(const SessionConnection &entry)
+{
+    auto add = [this](quint16 ca, const QString &name) {
+        auto *item = station(ca);
+        if (ca != _settings.ca) {
+            bool changed = !_configuredStations.contains(ca);
+            auto &alias = _configuredStations[ca];
+            if (alias.isEmpty() && !name.isEmpty() && name != _settings.name) {
+                alias = name;
+                item->setText(0, QString("%1 (CA %2)").arg(alias).arg(ca));
+                changed = true;
+            }
+            if (changed)
+                emit configurationChanged();
+        }
+        return item;
+    };
+    auto *selected = add(entry.settings.ca, entry.settings.name);
+    for (auto [ca, name] : entry.stations.asKeyValueRange())
+        add(ca, name);
+
     const QSignalBlocker blocker(_points);
-    for (auto [address, name] : connection.names.asKeyValueRange()) {
+    for (auto [address, name] : entry.names.asKeyValueRange()) {
         const auto [ca, ioa] = address;
         const int row = pointRow(ca, ioa);
-        _points->item(row, Name)->setText(name);
+        auto *cell = _points->item(row, Name);
+        if (cell->text().isEmpty())
+            cell->setText(name);
+        else if (cell->text() != name)
+            logEvent(QString("Kept existing name for CA %1, IOA %2").arg(ca).arg(ioa));
         filterRow(row);
     }
     _root->setExpanded(true);
-    updateIcon();
+    return selected;
+}
+
+void ConnectionView::setConnectionName(const QString &name)
+{
+    _settings.name = name;
+    _root->setText(0, _settings.displayName());
 }
 
 void ConnectionView::applySettings(const ConnectionSettings &settings)
@@ -203,7 +236,7 @@ void ConnectionView::applySettings(const ConnectionSettings &settings)
 
 SessionConnection ConnectionView::snapshot() const
 {
-    SessionConnection result{_id, _settings, {}};
+    SessionConnection result{_id, _settings, {}, _configuredStations};
     for (int row = 0; row < _points->rowCount(); ++row) {
         const auto name = _points->item(row, Name)->text();
         if (!name.isEmpty()) {
@@ -304,8 +337,7 @@ void ConnectionView::setReady(bool active)
         }
     }
     _ready = active;
-    const QString peer = _settings.serial ? _settings.line.portName :
-                         QString("%1:%2").arg(_settings.host).arg(_settings.port);
+    const auto peer = _settings.endpoint();
     _state = active ? QString("Connected %1   |   %2").arg(peer, _settings.serial ? "Link active" : "STARTDT active")
                     : QString("Transfer inactive   %1").arg(peer);
     logEvent(_state);

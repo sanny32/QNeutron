@@ -8,6 +8,10 @@ ConnectionDialog::ConnectionDialog(const ConnectionSettings &initial, QWidget *p
 {
     setWindowTitle("New connection");
     auto *form = new QFormLayout(this);
+    auto *name = new QLineEdit(initial.name);
+    name->setObjectName("connectionName");
+    name->setPlaceholderText("Optional");
+    form->addRow("Name", name);
     auto *protocol = new QComboBox;
     protocol->setObjectName("protocol");
     protocol->addItems({"IEC 60870-5-104", "IEC 60870-5-101"});
@@ -59,7 +63,8 @@ ConnectionDialog::ConnectionDialog(const ConnectionSettings &initial, QWidget *p
     });
     connect(device, &QComboBox::currentTextChanged, this, refresh);
     connect(host, &QLineEdit::textChanged, this, refresh);
-    connect(buttons, &QDialogButtonBox::accepted, this, [this, protocol, host, port, device, baud, link, ca] {
+    connect(buttons, &QDialogButtonBox::accepted, this, [this, name, protocol, host, port, device, baud, link, ca] {
+        _settings.name = name->text().trimmed();
         _settings.serial = protocol->currentIndex() == 1;
         _settings.host = host->text().trimmed();
         _settings.port = port->value();

@@ -16,6 +16,8 @@ class ConnectionView : public QWidget
 public:
     ConnectionView();
     void attach(QTreeWidgetItem *root, const SessionConnection &connection);
+    QTreeWidgetItem *mergeStations(const SessionConnection &entry);
+    void setConnectionName(const QString &name);
     void applySettings(const ConnectionSettings &settings);
     SessionConnection snapshot() const;
     void selectStation(quint16 ca);
@@ -37,7 +39,7 @@ public:
     void closeConnection() { _connection.close(); }
 
 signals:
-    void namesChanged();
+    void configurationChanged();
     void statusChanged();
     void countsChanged();
     void message(const QString &text);
@@ -67,6 +69,7 @@ private:
     QTableWidget *_events;
     QLineEdit *_search;
     QComboBox *_types;
+    QMap<quint16, QString> _configuredStations;
     QHash<quint16, QTreeWidgetItem *> _stations;
     QHash<quint64, int> _rows;
 };

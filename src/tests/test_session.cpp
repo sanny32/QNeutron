@@ -59,6 +59,8 @@ int main(int argc, char **argv)
     serial.line.linkAddress = 0;
     serial.line.baudRate = 19200;
     window.addConnection(serial);
+    if (active()->root()->text(0) != "TestPort" || tree->topLevelItem(0)->text(0) != "test.invalid:2405")
+        return 20;
     sample(active(), 1, true);
     active()->findChild<QTableWidget *>("points")->item(0, 1)->setText("Serial");
     if (!window.isWindowModified() || !window.saveSession(path) || window.isWindowModified())
@@ -124,6 +126,7 @@ int main(int argc, char **argv)
                 || dialog->findChild<QSpinBox *>("baudRate")->value() != 19200)
                 qFatal("Serial settings not restored");
             if (change) {
+                dialog->findChild<QLineEdit *>("connectionName")->setText("  Подстанция №1  ");
                 protocol->setCurrentIndex(0);
                 dialog->findChild<QLineEdit *>("host")->setText("new.invalid");
                 dialog->findChild<QSpinBox *>("commonAddress")->setValue(12);
@@ -138,13 +141,14 @@ int main(int argc, char **argv)
         return 17;
     editSerial(QDialogButtonBox::Ok, true);
     if (!window.isWindowModified() || tree->topLevelItemCount() != 2 || active()->root() != root
-        || root->text(0) != "RTU-02 (new.invalid:2404)" || tree->currentItem() != root->child(0)
+        || root->text(0) != "Подстанция №1 (new.invalid:2404)" || tree->currentItem() != root->child(0)
         || active()->connected() || !window.saveSession(path) || !window.openSession(path))
         return 18;
     root = tree->topLevelItem(1);
     tree->setCurrentItem(root->child(0));
     points = active()->findChild<QTableWidget *>("points");
     if (active()->settings().serial || active()->settings().ca != 12 || active()->settings().host != "new.invalid"
+        || active()->settings().name != "Подстанция №1" || root->text(0) != "Подстанция №1 (new.invalid:2404)"
         || root->childCount() != 2 || !points->isRowHidden(0))
         return 19;
     tree->setCurrentItem(root->child(1));
