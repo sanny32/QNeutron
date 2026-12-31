@@ -1,5 +1,6 @@
 <RCC>
     <qresource prefix="/icons">
+        <file alias="add.svg">res/icons/add.svg</file>
         <file alias="network.svg">res/icons/network.svg</file>
         <file alias="link.svg">res/icons/link.svg</file>
         <file alias="zap.svg">res/icons/zap.svg</file>

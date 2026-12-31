@@ -2,11 +2,11 @@
 #include "appicons.h"
 #include "apptheme.h"
 #include "style/appstyle.h"
+#include "style/itemdelegate.h"
 #include "dialogs/connectiondialog.h"
-#include "dialogs/commanddialog.h"
-#include "formatters/reading.h"
-#include "iec60870/trafficdecoder.h"
+#include "connectionview.h"
 #include <QtWidgets>
+#include <utility>
 
 namespace {
 QPushButton *toolbarButton(QAction *action)
@@ -75,24 +75,6 @@ protected:
     }
 };
 
-enum PointColumn { IOA, Name, Type, Value, Quality, Cause, Timestamp };
-
-class RowDelegate : public QStyledItemDelegate
-{
-public:
-    using QStyledItemDelegate::QStyledItemDelegate;
-
-    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
-    {
-        QStyleOptionViewItem item(option);
-        if (index.column() == 1 && index.data(Qt::UserRole).toBool())
-            item.palette.setColor(QPalette::Text, option.palette.color(QPalette::Link));
-        QStyledItemDelegate::paint(painter, item, index);
-        painter->fillRect(option.rect.left(), option.rect.bottom(), option.rect.width(), 1,
-                          option.palette.color(QPalette::Mid));
-    }
-};
-
 QFrame *section(const QString &name, QVBoxLayout *&layout)
 {
     auto *frame = new QFrame;
@@ -107,87 +89,33 @@ QFrame *section(const QString &name, QVBoxLayout *&layout)
     return frame;
 }
 
-QString now()
-{
-    return QTime::currentTime().toString("HH:mm:ss.zzz");
-}
-
-QTableWidget *table(const QStringList &headers)
-{
-    auto *view = new QTableWidget(0, headers.size());
-    view->setHorizontalHeaderLabels(headers);
-    view->setFrameShape(QFrame::NoFrame);
-    view->setShowGrid(false);
-    view->setItemDelegate(new RowDelegate(view));
-    view->setIconSize({14, 14});
-    auto font = view->font();
-    font.setBold(true);
-    view->horizontalHeader()->setFont(font);
-    view->horizontalHeader()->setHighlightSections(false);
-    view->verticalHeader()->hide();
-    view->verticalHeader()->setMinimumSectionSize(20);
-    view->verticalHeader()->setDefaultSectionSize(24);
-    view->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    view->horizontalHeader()->setStretchLastSection(true);
-    view->setSelectionBehavior(QAbstractItemView::SelectRows);
-    view->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    view->setWordWrap(false);
-    return view;
-}
-
-void writeRow(QTableWidget *view, int row, const QStringList &fields, int editableColumn = -1)
-{
-    if (row == view->rowCount())
-        view->insertRow(row);
-    for (int i = 0; i < fields.size(); ++i) {
-        if (i == editableColumn && view->item(row, i))
-            continue;
-        if (!view->item(row, i)) {
-            auto *cell = new QTableWidgetItem;
-            if (i != editableColumn)
-                cell->setFlags(cell->flags() & ~Qt::ItemIsEditable);
-            view->setItem(row, i, cell);
-        }
-        view->item(row, i)->setText(fields[i]);
-        view->item(row, i)->setToolTip(fields[i]);
-    }
-}
-
-void appendLog(QTableWidget *view, const QStringList &fields)
-{
-    auto *scroll = view->verticalScrollBar();
-    const bool follow = scroll->value() == scroll->maximum();
-    if (view->rowCount() >= 2000)
-        view->removeRow(0);
-    writeRow(view, view->rowCount(), fields);
-    if (follow)
-        view->scrollToBottom();
-}
 }
 
 MainWindow::MainWindow(AppTheme &theme)
-    : _connection(this)
 {
     setWindowTitle("QNeutron — Connections");
     resize(1280, 780);
     menuBar()->addMenu("&File")->addAction("Quit", QKeySequence::Quit, this, &QWidget::close);
     auto *menu = menuBar()->addMenu("&Connection");
-    _toggle = menu->addAction(AppIcons::icon("link"), "Connect…", this, [this] {
-        if (_connection.hasEndpoint()) closeConnection();
-        else configure();
+    auto *add = menu->addAction(AppIcons::icon("add"), "New connection…", this, &MainWindow::configure);
+    add->setShortcut(QKeySequence::New);
+    _toggle = menu->addAction(AppIcons::icon("link"), "Connect", this, [this] {
+        if (_current->connected())
+            closeConnection();
+        else
+            _current->open();
     });
-    _interrogate = menu->addAction(AppIcons::icon("zap"),
-                                    "General interrogation", this, [this] {
-        if (!_connection.interrogate(selectedAddress()))
-            logEvent("General interrogation rejected locally");
-    });
+    _toggle->setObjectName("toggleConnection");
+    _remove = menu->addAction("Remove connection", this, &MainWindow::removeConnection);
+    _remove->setObjectName("removeConnection");
+    menu->addSeparator();
+    _interrogate = menu->addAction(AppIcons::icon("zap"), "General interrogation", this,
+                                    [this] { _current->interrogate(); });
     _interrogate->setObjectName("generalInterrogation");
-    _clock = menu->addAction(AppIcons::icon("clock"), "Clock sync", this, &MainWindow::syncClock);
+    _clock = menu->addAction(AppIcons::icon("clock"), "Clock sync", this, [this] { _current->syncClock(); });
     _clock->setObjectName("clockSync");
-    _command = menu->addAction(AppIcons::icon("command"), "Send command…", this, &MainWindow::sendCommand);
+    _command = menu->addAction(AppIcons::icon("command"), "Send command…", this, [this] { _current->sendCommand(); });
     _command->setObjectName("sendCommand");
-    updateActions();
-
     auto *central = new QWidget;
     setCentralWidget(central);
     auto *content = new QVBoxLayout(central);
@@ -198,6 +126,7 @@ MainWindow::MainWindow(AppTheme &theme)
     auto *buttons = new QHBoxLayout(bar);
     buttons->setContentsMargins(4, 1, 4, 1);
     buttons->setSpacing(4);
+    buttons->addWidget(toolbarButton(add));
     buttons->addWidget(toolbarButton(_toggle));
     for (auto *action : {_interrogate, _clock, _command}) {
         auto *separator = new QFrame;
@@ -226,6 +155,7 @@ MainWindow::MainWindow(AppTheme &theme)
     top->addWidget(section("Connections", connections));
     _tree = new QTreeWidget;
     _tree->setHeaderHidden(true);
+    _tree->setItemDelegate(new ItemDelegate(_tree));
     auto applyTreePalette = [this](bool dark) {
         QPalette colors = QApplication::palette();
         if (!dark) {
@@ -242,62 +172,29 @@ MainWindow::MainWindow(AppTheme &theme)
     connections->addWidget(_tree);
     QVBoxLayout *layout;
     auto *panel = section("Points", layout);
-    auto *filters = new QHBoxLayout;
-    filters->setContentsMargins(10, 9, 10, 9);
-    filters->setSpacing(10);
-    _search = new QLineEdit;
-    _search->setObjectName("pointSearch");
-    _search->setMaximumWidth(400);
-    _search->setPlaceholderText("Search points (name, IOA)…");
-    _search->setClearButtonEnabled(true);
-    _search->addAction(AppIcons::icon("search"), QLineEdit::LeadingPosition);
-    _types = new QComboBox;
-    _types->setMaximumWidth(170);
-    _types->addItem("All types");
-    filters->addWidget(_search, 2);
-    filters->addWidget(new QLabel("Type:"));
-    filters->addWidget(_types, 1);
-    filters->addStretch(2);
-    layout->addLayout(filters);
-    _points = table({"IOA", "Name", "Type", "Value", "Quality", "COT", "Timestamp"});
-    _points->setObjectName("points");
-    _points->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
-    _points->setColumnWidth(IOA, 78);
-    _points->setColumnWidth(Name, 200);
-    _points->horizontalHeaderItem(Name)->setToolTip("Double-click a name to edit it for this connection");
-    _points->setColumnWidth(Type, 128);
-    _points->setColumnWidth(Value, 120);
-    _points->setColumnWidth(Quality, 112);
-    _points->setColumnWidth(Cause, 145);
-    _points->setColumnWidth(Timestamp, 180);
-    connect(_points, &QTableWidget::itemChanged, this, [this](QTableWidgetItem *item) {
-        if (item->column() == Name && _points->item(item->row(), Timestamp))
-            filterRow(item->row());
-    });
+    _points = new QStackedWidget;
     layout->addWidget(_points);
     top->addWidget(panel);
-    top->setSizes({270, 1010});
-    auto *tabs = new QTabWidget;
-    tabs->setDocumentMode(true);
-    auto tabFont = tabs->font();
-    tabFont.setBold(true);
-    tabs->tabBar()->setFont(tabFont);
-    _traffic = table({"Time", "RX/TX", "Format", "ASDU", "CA", "Summary"});
-    _traffic->setColumnWidth(0, 150);
-    _traffic->setColumnWidth(1, 85);
-    _traffic->setColumnWidth(3, 172);
-    _traffic->setColumnWidth(4, 76);
-    _traffic->verticalHeader()->setDefaultSectionSize(27);
-    _events = table({"Time", "Event"});
-    tabs->addTab(_traffic, "Traffic");
-    tabs->addTab(_events, "Events");
+    top->setSizes({290, 990});
+    _tree->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(_tree, &QTreeWidget::customContextMenuRequested, this, [this, add](const QPoint &pos) {
+        QMenu context(this);
+        context.addAction(add);
+        if (auto *item = _tree->itemAt(pos)) {
+            _tree->setCurrentItem(item);
+            context.addAction(_toggle);
+            context.addAction(_remove);
+        }
+        context.exec(_tree->viewport()->mapToGlobal(pos));
+    });
+    _logs = new QStackedWidget;
     vertical->addWidget(top);
     auto *logs = new QFrame;
     logs->setFrameShape(QFrame::StyledPanel);
     logs->setProperty(AppStyle::panelProperty, true);
     auto *logLayout = new QVBoxLayout(logs);
     logLayout->setContentsMargins(1, 1, 1, 2);
-    logLayout->addWidget(tabs);
+    logLayout->addWidget(_logs);
     vertical->addWidget(logs);
     vertical->setSizes({500, 220});
     content->addWidget(vertical, 1);
@@ -310,220 +207,121 @@ MainWindow::MainWindow(AppTheme &theme)
     statusBar()->addWidget(_indicator);
     statusBar()->addWidget(_state);
     statusBar()->addWidget(_counts, 1);
-    updateIndicator();
-    connect(&theme, &AppTheme::schemeChanged, this, &MainWindow::updateIndicator);
-    connect(_tree, &QTreeWidget::currentItemChanged, this, &MainWindow::filter);
-    connect(_search, &QLineEdit::textChanged, this, &MainWindow::filter);
-    connect(_types, &QComboBox::currentIndexChanged, this, &MainWindow::filter);
-
-    connect(&_connection, &ConnectionController::busyChanged, this, &MainWindow::updateActions);
-    connect(&_connection, &ConnectionController::operationEvent, this, [this](const QString &event) {
-        logEvent(event);
-        statusBar()->showMessage(event, 4000);
-    });
-    connect(&_connection, &ConnectionController::readyChanged, this, &MainWindow::setReady);
-    connect(&_connection, &ConnectionController::asduReceived, this, &MainWindow::receive);
-    connect(&_connection, &ConnectionController::frameTransferred, this, &MainWindow::logFrame);
-    connect(&_connection, &ConnectionController::linkError, this, &MainWindow::logEvent);
-    connect(&_connection, &ConnectionController::errorOccurred, this, [this](const QString &error) {
-        logEvent(error);
-        statusBar()->showMessage(error, 8000);
-    });
-    connect(&_connection, &ConnectionController::closed, this, [this] {
-        _ready = false;
-        updateActions();
-        updateIndicator();
-        _toggle->setText("Connect…");
-        _state->setText("Disconnected");
-        logEvent("Disconnected");
+    _current = createView();
+    updateStatus();
+    connect(_tree, &QTreeWidget::currentItemChanged, this, &MainWindow::selectItem);
+    connect(&theme, &AppTheme::schemeChanged, this, [this] {
+        for (auto *view : std::as_const(_views))
+            view->updateIcon();
+        updateStatus();
     });
 }
 
-void MainWindow::updateActions()
+ConnectionView *MainWindow::createView()
 {
-    for (auto *action : {_interrogate, _clock, _command})
-        action->setEnabled(_ready && !_connection.busy());
-}
-
-QString MainWindow::targetName(quint16 ca) const
-{
-    return QString("%1 · CA %2").arg(_tree->topLevelItem(0)->text(0)).arg(ca);
-}
-
-void MainWindow::syncClock()
-{
-    const auto ca = selectedAddress();
-    QDialog dialog(this);
-    dialog.setWindowTitle("Clock sync");
-    auto *form = new QFormLayout(&dialog);
-    auto *target = new QLabel(targetName(ca));
-    target->setTextFormat(Qt::PlainText);
-    form->addRow("Station", target);
-    auto *zone = new QComboBox;
-    zone->addItems({"Local computer time", "UTC"});
-    form->addRow("Set station clock to", zone);
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
-    buttons->addButton("Synchronize", QDialogButtonBox::AcceptRole);
-    buttons->button(QDialogButtonBox::Cancel)->setDefault(true);
-    form->addRow(buttons);
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    connect(&_connection, &ConnectionController::readyChanged, &dialog, &QDialog::reject);
-    if (dialog.exec() != QDialog::Accepted)
-        return;
-    const auto time = zone->currentIndex() == 0 ? QDateTime::currentDateTime() : QDateTime::currentDateTimeUtc();
-    if (!_connection.synchronizeClock(ca, time))
-        logEvent("Clock synchronization rejected locally");
-}
-
-void MainWindow::sendCommand()
-{
-    const auto ca = selectedAddress();
-    const int row = _points->currentRow();
-    const bool selected = row >= 0 && !_points->isRowHidden(row) && _points->item(row, IOA)->isSelected();
-    const auto ioa = selected ? _points->item(row, IOA)->text().toUInt() : 0;
-    const bool doublePoint = selected && _points->item(row, Type)->text().startsWith("M_DP_");
-    CommandDialog dialog(targetName(ca), ioa, doublePoint, this);
-    connect(&_connection, &ConnectionController::readyChanged, &dialog, &QDialog::reject);
-    if (dialog.exec() == QDialog::Accepted && !_connection.sendCommand(ca, dialog.command()))
-        logEvent("Command rejected locally");
+    auto *view = new ConnectionView;
+    _points->addWidget(view);
+    _logs->addWidget(view->logs());
+    connect(view, &ConnectionView::statusChanged, this, [this, view] {
+        if (_current == view)
+            updateStatus();
+    });
+    connect(view, &ConnectionView::countsChanged, this, [this, view] {
+        if (_current == view)
+            _counts->setText(view->counts());
+    });
+    connect(view, &ConnectionView::message, this, [this, view](const QString &text) {
+        if (_current == view)
+            statusBar()->showMessage(text, 4000);
+    });
+    return view;
 }
 
 void MainWindow::configure()
 {
-    ConnectionDialog dialog(_settings, this);
+    ConnectionDialog dialog(_current->settings(), this);
     if (dialog.exec() == QDialog::Accepted)
         openConnection(dialog.settings());
 }
 
+void MainWindow::addConnection(const ConnectionSettings &settings)
+{
+    auto *view = _views.isEmpty() ? _current : createView();
+    const auto peer = settings.serial ? settings.line.portName
+                                      : QString("%1:%2").arg(settings.host).arg(settings.port);
+    const auto name = QString("RTU-%1 (%2)").arg(_nextId++, 2, 10, QChar('0')).arg(peer);
+    auto *root = new QTreeWidgetItem(_tree, {name});
+    root->setSizeHint(0, QSize(220, 32));
+    _views.insert(root, view);
+    view->attach(root, settings);
+    _tree->setCurrentItem(root->child(0));
+    _tree->scrollToItem(root->child(0));
+}
+
 void MainWindow::openConnection(const ConnectionSettings &settings)
 {
-    closeConnection();
-    _settings = settings;
-    _rows.clear();
-    _stations.clear();
-    _points->setRowCount(0);
-    _tree->clear();
-    _types->clear();
-    _types->addItem("All types");
-    _search->clear();
-    _traffic->setRowCount(0);
-    _counts->clear();
-    QString name = settings.serial ? "101 · " + settings.line.portName
-                                   : QString("104 · %1:%2").arg(settings.host).arg(settings.port);
-    auto *root = new QTreeWidgetItem(_tree, {name});
-    root->setToolTip(0, name);
-    root->setFlags(root->flags() & ~Qt::ItemIsSelectable);
-    _tree->setCurrentItem(station(settings.ca));
-    root->setExpanded(true);
-    root->setSizeHint(0, QSize(220, 32));
-    _toggle->setText("Disconnect");
-    _state->setText("Connecting…");
-    logEvent("Connecting to " + name);
-
-    _connection.open(settings);
-    updateIndicator();
+    addConnection(settings);
+    _current->open();
 }
 
 void MainWindow::closeConnection()
 {
-    _connection.close();
+    _current->closeConnection();
 }
 
-void MainWindow::updateIndicator()
+void MainWindow::selectItem(QTreeWidgetItem *item)
 {
-    const auto kind = _ready ? StatusKind::Good :
-                      _connection.hasEndpoint() ? StatusKind::Warning : StatusKind::Inactive;
-    auto icon = AppIcons::statusDot(kind);
-    _indicator->setPixmap(icon.pixmap(16, 16));
-    if (auto *root = _tree->topLevelItem(0))
-        root->setIcon(0, icon);
-}
-
-void MainWindow::setReady(bool active)
-{
-    _ready = active;
-    updateActions();
-    updateIndicator();
-    const QString peer = _settings.serial ? _settings.line.portName :
-                         QString("%1:%2").arg(_settings.host).arg(_settings.port);
-    _state->setText(active ? QString("Connected %1   |   %2").arg(peer, _settings.serial ? "Link active" : "STARTDT active")
-                           : QString("Transfer inactive   %1").arg(peer));
-    logEvent(_state->text());
-}
-
-void MainWindow::logEvent(const QString &message)
-{
-    appendLog(_events, {now(), message});
-}
-
-void MainWindow::logFrame(const QByteArray &frame, bool incoming)
-{
-    const auto stats = _connection.statistics();
-    _counts->setText(QString("  |   RX %1    TX %2").arg(stats.framesReceived).arg(stats.framesSent));
-    const auto decoded = TrafficDecoder::decode(frame, _settings);
-    appendLog(_traffic, {now(), incoming ? "RX" : "TX", decoded.format, decoded.type,
-                         decoded.ca, decoded.summary});
-    const int row = _traffic->rowCount() - 1;
-    _traffic->item(row, 1)->setData(Qt::UserRole, !incoming);
-    if (!decoded.type.isEmpty())
-        _traffic->item(row, 5)->setToolTip(decoded.summary + "\n" + QString::fromLatin1(frame.toHex(' ')));
-}
-
-QTreeWidgetItem *MainWindow::station(quint16 ca)
-{
-    if (!_stations.contains(ca)) {
-        auto *item = new QTreeWidgetItem(_tree->topLevelItem(0), {QString("Station (CA %1)").arg(ca)});
-        item->setIcon(0, AppIcons::icon("network"));
-        item->setSizeHint(0, QSize(150, 30));
-        item->setData(0, Qt::UserRole, ca);
-        _stations.insert(ca, item);
-    }
-    return _stations.value(ca);
-}
-
-quint16 MainWindow::selectedAddress() const
-{
-    auto *item = _tree->currentItem();
-    return item && item->parent() ? item->data(0, Qt::UserRole).toUInt() : _settings.ca;
-}
-
-void MainWindow::receive(const QIecAsdu &a)
-{
-    if (a.cause.test || a.cause.negative || !a.commonAddress || a.commonAddress == 65535)
+    if (!item)
         return;
-    const auto type = QIec::toString(a.type());
-    for (const auto &object : a.objects) {
-        const auto point = reading(object);
-        if (point.value.isEmpty())
-            continue;
-        station(a.commonAddress);
-        if (_types->findText(type) < 0)
-            _types->addItem(type);
-        quint64 key = (quint64(a.commonAddress) << 32) | object.address;
-        int row = _rows.value(key, _points->rowCount());
-        _rows.insert(key, row);
-        writeRow(_points, row, {QString::number(object.address), QString(), type, point.value, point.status,
-                                QIec::toString(a.cause.value()), timeTag(object)}, Name);
-        const auto kind = point.status == "Good" ? StatusKind::Good : StatusKind::Warning;
-        _points->item(row, Quality)->setIcon(AppIcons::statusDot(kind));
-        _points->item(row, IOA)->setData(Qt::UserRole, a.commonAddress);
-        filterRow(row);
+    auto *root = item->parent() ? item->parent() : item;
+    auto *view = _views.value(root);
+    if (!view)
+        return;
+    _current = view;
+    _points->setCurrentWidget(_current);
+    _logs->setCurrentWidget(_current->logs());
+    _current->selectStation(item == root ? _current->settings().ca : item->data(0, Qt::UserRole).toUInt());
+    statusBar()->clearMessage();
+    updateStatus();
+}
+
+void MainWindow::removeConnection()
+{
+    auto *view = _current;
+    if (!view->root() || view->connected())
+        return;
+    const int index = _tree->indexOfTopLevelItem(view->root());
+    _views.remove(view->root());
+    {
+        const QSignalBlocker blocker(_tree);
+        delete _tree->takeTopLevelItem(index);
+    }
+    _points->removeWidget(view);
+    _logs->removeWidget(view->logs());
+    view->logs()->deleteLater();
+    view->deleteLater();
+    if (_views.isEmpty()) {
+        _current = createView();
+        statusBar()->clearMessage();
+        updateStatus();
+    } else {
+        auto *next = _tree->topLevelItem(qMin(index, _tree->topLevelItemCount() - 1));
+        if (_tree->currentItem() == next->child(0))
+            selectItem(next->child(0));
+        else
+            _tree->setCurrentItem(next->child(0));
     }
 }
 
-void MainWindow::filter()
+void MainWindow::updateStatus()
 {
-    for (int row = 0; row < _points->rowCount(); ++row)
-        filterRow(row);
-}
-
-void MainWindow::filterRow(int row)
-{
-    auto *item = _points->item(row, IOA);
-    const auto query = _search->text();
-    const bool matches = item->text().contains(query)
-        || _points->item(row, Name)->text().contains(query, Qt::CaseInsensitive);
-    _points->setRowHidden(row, item->data(Qt::UserRole).toUInt() != selectedAddress() || !matches
-        || (_types->currentIndex() > 0 && _points->item(row, Type)->text() != _types->currentText()));
+    _toggle->setText(_current->connected() ? "Disconnect" : "Connect");
+    _toggle->setEnabled(_current->root());
+    _remove->setEnabled(_current->root() && !_current->connected());
+    for (auto *action : {_interrogate, _clock, _command})
+        action->setEnabled(_current->canRequest());
+    const auto icon = _current->root() ? _current->root()->icon(0) : AppIcons::statusDot(StatusKind::Inactive);
+    _indicator->setPixmap(icon.pixmap(16, 16));
+    _state->setText(_current->state());
+    _counts->setText(_current->counts());
 }

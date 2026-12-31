@@ -9,8 +9,12 @@ add_library(qneutron_ui STATIC
     style/apppalette.h
     style/appstyle.cpp
     style/appstyle.h
+    style/itemdelegate.cpp
+    style/itemdelegate.h
     mainwindow.cpp
     mainwindow.h
+    connectionview.cpp
+    connectionview.h
     dialogs/commanddialog.cpp
     dialogs/commanddialog.h
     dialogs/connectiondialog.cpp

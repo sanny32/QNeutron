@@ -1,0 +1,64 @@
+#pragma once
+
+#include "iec60870/connectioncontroller.h"
+#include <QWidget>
+
+class QComboBox;
+class QLineEdit;
+class QTableWidget;
+class QTabWidget;
+class QTreeWidgetItem;
+
+class ConnectionView : public QWidget
+{
+    Q_OBJECT
+public:
+    ConnectionView();
+    void attach(QTreeWidgetItem *root, const ConnectionSettings &settings);
+    void selectStation(quint16 ca);
+    void open();
+    void interrogate();
+    void syncClock();
+    void sendCommand();
+    void updateIcon();
+
+    QTabWidget *logs() const { return _logs; }
+    QTreeWidgetItem *root() const { return _root; }
+    const ConnectionSettings &settings() const { return _settings; }
+    bool connected() const { return _connection.hasEndpoint(); }
+    bool canRequest() const { return _ready && !_connection.busy(); }
+    QString state() const { return _state; }
+    QString counts() const { return _counts; }
+    void closeConnection() { _connection.close(); }
+
+signals:
+    void statusChanged();
+    void countsChanged();
+    void message(const QString &text);
+
+private:
+    QString targetName(quint16 ca) const;
+    void setReady(bool active);
+    void logEvent(const QString &message);
+    void logFrame(const QByteArray &frame, bool incoming);
+    void receive(const QIecAsdu &asdu);
+    void filter();
+    void filterRow(int row);
+    QTreeWidgetItem *station(quint16 ca);
+
+    ConnectionSettings _settings;
+    ConnectionController _connection;
+    QTreeWidgetItem *_root = nullptr;
+    quint16 _ca = 0;
+    bool _ready = false;
+    QString _state = "Disconnected";
+    QString _counts;
+    QTableWidget *_points;
+    QTabWidget *_logs;
+    QTableWidget *_traffic;
+    QTableWidget *_events;
+    QLineEdit *_search;
+    QComboBox *_types;
+    QHash<quint16, QTreeWidgetItem *> _stations;
+    QHash<quint64, int> _rows;
+};

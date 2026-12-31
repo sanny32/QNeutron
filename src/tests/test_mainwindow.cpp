@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "iec60870/connectioncontroller.h"
 #include "dialogs/connectiondialog.h"
 #include <QDialogButtonBox>
 #include <QSpinBox>
@@ -9,6 +10,8 @@
 #include <QComboBox>
 #include <QApplication>
 #include <QTableWidget>
+#include <QHelpEvent>
+#include <QToolTip>
 #include <QTreeWidget>
 #include <QLineEdit>
 #include "apptheme.h"
@@ -81,9 +84,8 @@ int main(int argc, char **argv)
         if (renderButton(QStyle::State_HasFocus) != idle || idle == hover
             || renderButton(QStyle::State_Sunken) == hover)
             return 21;
-        auto *root = new QTreeWidgetItem(tree, {"RTU-01 (192.168.1.10:2404)"});
-        root->setFlags(root->flags() & ~Qt::ItemIsSelectable);
-        root->setExpanded(true);
+        window.addConnection({});
+        auto *root = tree->topLevelItem(0);
         QIecAsdu sample;
         sample.commonAddress = 1;
         sample.typeId = QIecTypeId::M_SP_NA_1;
@@ -101,6 +103,24 @@ int main(int argc, char **argv)
         search->clear();
         controller->frameTransferred(QByteArray::fromHex("680e0000000064010600010000000014"), false);
         controller->frameTransferred(QByteArray::fromHex("680e00000200010103000100e9030001"), true);
+        auto showTip = [](QTableWidget *view, int column) {
+            const auto index = view->model()->index(0, column);
+            const auto pos = view->visualRect(index).center();
+            QHelpEvent event(QEvent::ToolTip, pos, view->viewport()->mapToGlobal(pos));
+            QStyleOptionViewItem option;
+            option.initFrom(view);
+            return view->itemDelegate()->helpEvent(&event, view, option, index);
+        };
+        auto *traffic = window.findChild<QTableWidget *>("traffic");
+        if (!traffic || showTip(traffic, 1) || showTip(table, 1))
+            return 30;
+        const int nameWidth = table->columnWidth(1);
+        table->setColumnWidth(1, 45);
+        if (!showTip(table, 1) || QToolTip::text() != "Local mode")
+            return 31;
+        table->setColumnWidth(1, nameWidth);
+        if (showTip(table, 1))
+            return 32;
         controller->readyChanged(true);
         tree->setCurrentItem(root->child(0));
         if (!gi->isEnabled() || table->item(0, 4)->icon().isNull())
