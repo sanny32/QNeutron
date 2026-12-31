@@ -9,6 +9,11 @@
 #include <utility>
 
 namespace {
+QTreeWidgetItem *defaultItem(QTreeWidgetItem *root)
+{
+    return root->childCount() ? root->child(0) : root;
+}
+
 QPushButton *toolbarButton(QAction *action)
 {
     auto *button = new QPushButton;
@@ -117,12 +122,13 @@ MainWindow::MainWindow(AppTheme &theme)
         auto settings = _current->settings();
         bool accepted = false;
         const int ca = QInputDialog::getInt(this, "Add station", "Common address",
-                                            settings.ca == 65534 ? 1 : settings.ca + 1,
+                                            _current->nextStationAddress(),
                                             1, 65534, 1, &accepted);
         if (accepted) {
             settings.ca = ca;
             settings.name.clear();
-            addConnection(settings);
+            auto *item = _current->mergeStations({_current->id(), settings, {}, {}, {}});
+            _tree->setCurrentItem(item);
         }
     });
     _addStation->setObjectName("addStation");
@@ -213,9 +219,16 @@ MainWindow::MainWindow(AppTheme &theme)
             _tree->setCurrentItem(item);
             if (_addStation->isEnabled())
                 context.addAction(_addStation);
-            context.addAction(_toggle);
-            context.addAction(_edit);
-            context.addAction(_remove);
+            if (item->parent()) {
+                auto *edit = context.addAction("Edit station…", _current, &ConnectionView::editStation);
+                auto *remove = context.addAction("Remove station…", _current, &ConnectionView::removeStation);
+                edit->setEnabled(!_current->busy());
+                remove->setEnabled(!_current->busy());
+            } else {
+                context.addAction(_toggle);
+                context.addAction(_edit);
+                context.addAction(_remove);
+            }
         }
         context.exec(_tree->viewport()->mapToGlobal(pos));
     });
@@ -274,6 +287,8 @@ void MainWindow::configure()
 {
     auto initial = _current->settings();
     initial.name.clear();
+    if (!initial.ca)
+        initial.ca = 1;
     ConnectionDialog dialog(initial, this);
     if (dialog.exec() == QDialog::Accepted)
         openConnection(dialog.settings());
@@ -285,11 +300,14 @@ void MainWindow::editConnection()
     if (!view->root() || view->busy())
         return;
 
-    ConnectionDialog dialog(view->settings(), this);
+    ConnectionDialog dialog(view->settings(), this, view->root()->childCount() <= 1);
     dialog.setWindowTitle("Edit connection");
     if (dialog.exec() != QDialog::Accepted)
         return;
-    const auto settings = dialog.settings();
+    auto settings = dialog.settings();
+    // Another station may have been discovered while the dialog was open.
+    if (view->root()->childCount() > 1)
+        settings.ca = view->settings().ca;
     if (view->settings().sameConnectionParameters(settings)) {
         if (view->settings().name != settings.name) {
             view->setConnectionName(settings.name);
@@ -333,7 +351,7 @@ void MainWindow::editConnection()
         view->closeConnection();
     }
     view->applySettings(settings);
-    _tree->setCurrentItem(view->root()->child(0));
+    _tree->setCurrentItem(defaultItem(view->root()));
     statusBar()->clearMessage();
     setWindowModified(true);
 }
@@ -351,7 +369,7 @@ void MainWindow::addConnection(const ConnectionSettings &settings)
     int id = 1;
     while (_ids.contains(id))
         ++id;
-    appendConnection({id, settings, {}, {}});
+    appendConnection({id, settings, {}, {}, {}});
 }
 
 void MainWindow::appendConnection(const SessionConnection &entry)
@@ -368,8 +386,8 @@ void MainWindow::appendConnection(const SessionConnection &entry)
     root->setSizeHint(0, QSize(220, 32));
     _views.insert(root, view);
     view->attach(root, entry);
-    _tree->setCurrentItem(root->child(0));
-    _tree->scrollToItem(root->child(0));
+    _tree->setCurrentItem(defaultItem(root));
+    _tree->scrollToItem(defaultItem(root));
     setWindowModified(true);
 }
 
@@ -424,16 +442,16 @@ void MainWindow::removeConnection()
         updateStatus();
     } else {
         auto *next = _tree->topLevelItem(qMin(index, _tree->topLevelItemCount() - 1));
-        if (_tree->currentItem() == next->child(0))
-            selectItem(next->child(0));
+        if (_tree->currentItem() == defaultItem(next))
+            selectItem(defaultItem(next));
         else
-            _tree->setCurrentItem(next->child(0));
+            _tree->setCurrentItem(defaultItem(next));
     }
 }
 
 void MainWindow::updateStatus()
 {
-    _addStation->setEnabled(_current->root() && !_current->settings().serial);
+    _addStation->setEnabled(_current->root() && (!_current->settings().serial || !_current->settings().ca));
     _toggle->setText(_current->connected() ? "Disconnect" : "Connect");
     _toggle->setEnabled(_current->root());
     _edit->setEnabled(_current->root() && !_current->busy());
@@ -552,7 +570,7 @@ void MainWindow::replaceSession(const QString &path, const SessionFile::Connecti
     for (const auto &entry : entries)
         appendConnection(entry);
     if (!entries.isEmpty())
-        _tree->setCurrentItem(_tree->topLevelItem(0)->child(0));
+        _tree->setCurrentItem(defaultItem(_tree->topLevelItem(0)));
     statusBar()->clearMessage();
     setSessionPath(path);
     updateStatus();

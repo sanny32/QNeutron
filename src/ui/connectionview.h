@@ -21,6 +21,9 @@ public:
     void applySettings(const ConnectionSettings &settings);
     SessionConnection snapshot() const;
     void selectStation(quint16 ca);
+    void editStation();
+    void removeStation();
+    int nextStationAddress() const;
     void open();
     void interrogate();
     void syncClock();
@@ -33,7 +36,7 @@ public:
     const ConnectionSettings &settings() const { return _settings; }
     bool connected() const { return _connection.hasEndpoint(); }
     bool busy() const { return _connection.busy(); }
-    bool canRequest() const { return _ready && !busy(); }
+    bool canRequest() const { return _ca && _ready && !busy(); }
     QString state() const { return _state; }
     QString counts() const { return _counts; }
     void closeConnection() { _connection.close(); }
@@ -54,6 +57,8 @@ private:
     void filter();
     void filterRow(int row);
     QTreeWidgetItem *station(quint16 ca);
+    void clearStationPoints(quint16 ca, quint16 newCa = 0);
+    void setStationName(quint16 ca, const QString &name);
 
     int _id = 0;
     ConnectionSettings _settings;
@@ -70,6 +75,7 @@ private:
     QLineEdit *_search;
     QComboBox *_types;
     QMap<quint16, QString> _configuredStations;
+    QSet<quint16> _removedStations;
     QHash<quint16, QTreeWidgetItem *> _stations;
     QHash<quint64, int> _rows;
 };

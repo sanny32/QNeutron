@@ -6,7 +6,8 @@
 class ConnectionDialog : public QDialog
 {
 public:
-    explicit ConnectionDialog(const ConnectionSettings &initial, QWidget *parent = nullptr);
+    explicit ConnectionDialog(const ConnectionSettings &initial, QWidget *parent = nullptr,
+                              bool showCommonAddress = true);
     ConnectionSettings settings() const { return _settings; }
 
 private:

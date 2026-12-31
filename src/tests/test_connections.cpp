@@ -126,6 +126,16 @@ int sharedConnectionTest(AppTheme &theme)
     addStation->trigger();
     if (!window.isWindowModified() || root->childCount() != 3 || sockets != 1)
         return 7;
+    auto *shared = window.findChild<ConnectionView *>();
+    QTimer::singleShot(0, [] {
+        auto *dialog = QApplication::activeModalWidget();
+        dialog->findChild<QSpinBox *>("commonAddress")->setValue(4);
+        dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+    });
+    shared->editStation();
+    gi->trigger();
+    if (!waitFor([&] { return gi->isEnabled() && requests.last() == 4; }) || sockets != 1)
+        return 15;
     window.closeConnection();
     if (!window.saveSession(path) || !window.openSession(path))
         return 8;
@@ -137,6 +147,16 @@ int sharedConnectionTest(AppTheme &theme)
     const auto saved = view->snapshot();
     if (saved.names.value({1, 100}) != "First" || saved.names.value({2, 100}) != "Second")
         return 10;
+
+    QTimer::singleShot(0, [] {
+        auto *dialog = QApplication::activeModalWidget();
+        if (dialog->findChild<QSpinBox *>("commonAddress"))
+            qFatal("Multi-station connection exposes a common address");
+        dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+    });
+    window.findChild<QAction *>("editConnection")->trigger();
+    if (window.isWindowModified() || view->settings().ca != saved.settings.ca || root->childCount() != 3)
+        return 16;
 
     // Legacy files used one entry per CA, even for the same TCP endpoint.
     QString error;

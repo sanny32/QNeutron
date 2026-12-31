@@ -3,7 +3,8 @@
 #include <QtWidgets>
 #include <QtSerialPort/QSerialPortInfo>
 
-ConnectionDialog::ConnectionDialog(const ConnectionSettings &initial, QWidget *parent)
+ConnectionDialog::ConnectionDialog(const ConnectionSettings &initial, QWidget *parent,
+                                   bool showCommonAddress)
     : QDialog(parent), _settings(initial)
 {
     setWindowTitle("New connection");
@@ -42,8 +43,16 @@ ConnectionDialog::ConnectionDialog(const ConnectionSettings &initial, QWidget *p
     link->setObjectName("linkAddress");
     link->setMinimum(0);
     link->setValue(initial.line.linkAddress);
-    auto *ca = spin("Common address", initial.ca, 65534);
-    ca->setObjectName("commonAddress");
+    QSpinBox *ca = nullptr;
+    if (showCommonAddress) {
+        ca = spin("Common address", initial.ca, 65534);
+        ca->setObjectName("commonAddress");
+        if (!initial.ca) {
+            ca->setMinimum(0);
+            ca->setSpecialValueText("No station");
+            ca->setValue(0);
+        }
+    }
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     buttons->button(QDialogButtonBox::Ok)->setProperty(AppStyle::accentProperty, "primary");
     form->addRow(buttons);
@@ -71,7 +80,8 @@ ConnectionDialog::ConnectionDialog(const ConnectionSettings &initial, QWidget *p
         _settings.line.portName = device->currentText().trimmed();
         _settings.line.baudRate = baud->value();
         _settings.line.linkAddress = link->value();
-        _settings.ca = ca->value();
+        if (ca)
+            _settings.ca = ca->value();
         accept();
     });
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);

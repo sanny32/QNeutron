@@ -1,6 +1,7 @@
 #include "connectionview.h"
 #include "appicons.h"
 #include "style/itemdelegate.h"
+#include "style/appstyle.h"
 #include "dialogs/commanddialog.h"
 #include "formatters/reading.h"
 #include "iec60870/trafficdecoder.h"
@@ -165,30 +166,39 @@ void ConnectionView::attach(QTreeWidgetItem *root, const SessionConnection &conn
     _root->setText(0, _settings.displayName());
     _ca = _settings.ca;
     _configuredStations.clear();
+    _removedStations.clear();
     mergeStations(connection);
     updateIcon();
 }
 
 QTreeWidgetItem *ConnectionView::mergeStations(const SessionConnection &entry)
 {
+    for (auto ca : entry.removedStations)
+        if (!_stations.contains(ca))
+            _removedStations.insert(ca);
+
     auto add = [this](quint16 ca, const QString &name) {
+        if (!ca)
+            return _root;
+        const bool first = !_settings.ca;
+        if (first)
+            _settings.ca = ca;
         auto *item = station(ca);
-        if (ca != _settings.ca) {
-            bool changed = !_configuredStations.contains(ca);
-            auto &alias = _configuredStations[ca];
-            if (alias.isEmpty() && !name.isEmpty() && name != _settings.name) {
-                alias = name;
-                item->setText(0, QString("%1 (CA %2)").arg(alias).arg(ca));
-                changed = true;
-            }
-            if (changed)
-                emit configurationChanged();
+        if (first || (ca != _settings.ca && !_configuredStations.contains(ca))
+            || (!name.isEmpty() && _configuredStations.value(ca).isEmpty())) {
+            setStationName(ca, name);
+            emit configurationChanged();
         }
         return item;
     };
-    auto *selected = add(entry.settings.ca, entry.settings.name);
+    const auto primary = entry.settings.ca;
+    auto alias = entry.stations.value(primary);
+    if (alias.isEmpty() && primary != _settings.ca && entry.settings.name != _settings.name)
+        alias = entry.settings.name;
+    auto *selected = add(primary, alias);
     for (auto [ca, name] : entry.stations.asKeyValueRange())
-        add(ca, name);
+        if (ca != primary)
+            add(ca, name);
 
     const QSignalBlocker blocker(_points);
     for (auto [address, name] : entry.names.asKeyValueRange()) {
@@ -236,7 +246,7 @@ void ConnectionView::applySettings(const ConnectionSettings &settings)
 
 SessionConnection ConnectionView::snapshot() const
 {
-    SessionConnection result{_id, _settings, {}, _configuredStations};
+    SessionConnection result{_id, _settings, {}, _configuredStations, _removedStations};
     for (int row = 0; row < _points->rowCount(); ++row) {
         const auto name = _points->item(row, Name)->text();
         if (!name.isEmpty()) {
@@ -265,6 +275,152 @@ void ConnectionView::selectStation(quint16 ca)
     filter();
 }
 
+int ConnectionView::nextStationAddress() const
+{
+    int ca = 1;
+    while (ca < 65534 && _stations.contains(ca))
+        ++ca;
+    return ca;
+}
+
+void ConnectionView::setStationName(quint16 ca, const QString &name)
+{
+    if (name.isEmpty() && ca == _settings.ca)
+        _configuredStations.remove(ca);
+    else
+        _configuredStations.insert(ca, name);
+    const auto label = name.isEmpty() ? QStringLiteral("Station") : name;
+    _stations.value(ca)->setText(0, QString("%1 (CA %2)").arg(label).arg(ca));
+}
+
+void ConnectionView::clearStationPoints(quint16 ca, quint16 newCa)
+{
+    const QSignalBlocker blocker(_points);
+    _points->clearSelection();
+    for (int row = _points->rowCount() - 1; row >= 0; --row) {
+        auto *cell = _points->item(row, IOA);
+        if (cell->data(Qt::UserRole).toUInt() != ca)
+            continue;
+        if (!newCa || _points->item(row, Name)->text().isEmpty()) {
+            _points->removeRow(row);
+            continue;
+        }
+        cell->setData(Qt::UserRole, newCa);
+        writeRow(_points, row, {cell->text(), {}, {}, {}, "No data", {}, {}}, Name);
+        _points->item(row, Quality)->setIcon({});
+    }
+
+    // Removing rows shifts the indices of other stations sharing this table.
+    _rows.clear();
+    const auto type = _types->currentText();
+    const QSignalBlocker typeBlocker(_types);
+    _types->clear();
+    _types->addItem("All types");
+    for (int row = 0; row < _points->rowCount(); ++row) {
+        const auto *cell = _points->item(row, IOA);
+        _rows.insert((cell->data(Qt::UserRole).toULongLong() << 32) | cell->text().toUInt(), row);
+        const auto value = _points->item(row, Type)->text();
+        if (!value.isEmpty() && _types->findText(value) < 0)
+            _types->addItem(value);
+    }
+    _types->setCurrentText(type);
+    filter();
+}
+
+void ConnectionView::editStation()
+{
+    const auto oldCa = _ca;
+    if (busy() || !_stations.contains(oldCa))
+        return;
+    QDialog dialog(this);
+    dialog.setWindowTitle("Edit station");
+    auto *form = new QFormLayout(&dialog);
+    auto *name = new QLineEdit(_configuredStations.value(oldCa));
+    name->setObjectName("stationName");
+    name->setPlaceholderText("Optional");
+    form->addRow("Name", name);
+    auto *address = new QSpinBox;
+    address->setObjectName("commonAddress");
+    address->setRange(1, 65534);
+    address->setValue(oldCa);
+    form->addRow("Common address", address);
+    auto *warning = new QLabel("This address is already in use.");
+    form->addRow(warning);
+    form->setSizeConstraint(QLayout::SetFixedSize);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    buttons->button(QDialogButtonBox::Ok)->setProperty(AppStyle::accentProperty, "primary");
+    form->addRow(buttons);
+    auto validate = [this, oldCa, address, warning, buttons] {
+        const auto ca = address->value();
+        const bool duplicate = ca != oldCa && _stations.contains(ca);
+        warning->setVisible(duplicate);
+        buttons->button(QDialogButtonBox::Ok)->setEnabled(!duplicate);
+    };
+    connect(address, &QSpinBox::valueChanged, &dialog, validate);
+    connect(_root->treeWidget()->model(), &QAbstractItemModel::rowsInserted, &dialog, validate, Qt::QueuedConnection);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    validate();
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+
+    const quint16 ca = address->value();
+    const auto label = name->text().trimmed();
+    if (oldCa == ca && label == _configuredStations.value(ca))
+        return;
+    const auto previous = targetName(oldCa);
+    if (oldCa != ca) {
+        if (_stations.contains(ca))
+            return;
+        auto *item = _stations.take(oldCa);
+        _stations.insert(ca, item);
+        item->setData(0, Qt::UserRole, ca);
+        _configuredStations.remove(oldCa);
+        _removedStations.insert(oldCa);
+        _removedStations.remove(ca);
+        if (_settings.ca == oldCa)
+            _settings.ca = ca;
+        _ca = ca;
+        clearStationPoints(oldCa, ca);
+    }
+    setStationName(ca, label);
+    logEvent(QString("Station changed: %1 → %2").arg(previous, targetName(ca)));
+    emit configurationChanged();
+}
+
+void ConnectionView::removeStation()
+{
+    const auto ca = _ca;
+    if (busy() || !_stations.contains(ca))
+        return;
+    const auto previous = targetName(ca);
+    QMessageBox prompt(QMessageBox::Question, "Remove station", "Remove " + previous + "?",
+                       QMessageBox::Cancel, this);
+    prompt.setTextFormat(Qt::PlainText);
+    prompt.setInformativeText("This removes the station and its point names. Other stations are unaffected.");
+    auto *remove = prompt.addButton("Remove", QMessageBox::DestructiveRole);
+    prompt.setDefaultButton(QMessageBox::Cancel);
+    prompt.exec();
+    if (prompt.clickedButton() != remove)
+        return;
+
+    auto *tree = _root->treeWidget();
+    _removedStations.insert(ca);
+    _configuredStations.remove(ca);
+    {
+        const QSignalBlocker blocker(tree);
+        delete _stations.take(ca);
+        if (_settings.ca == ca)
+            _settings.ca = _root->childCount() ? _root->child(0)->data(0, Qt::UserRole).toUInt() : 0;
+        tree->setCurrentItem(_stations.value(_settings.ca, _root));
+    }
+    _ca = _settings.ca;
+    clearStationPoints(ca);
+    logEvent("Removed station " + previous);
+    emit configurationChanged();
+    emit statusChanged();
+}
+
 void ConnectionView::interrogate()
 {
     if (!_connection.interrogate(_ca))
@@ -273,7 +429,11 @@ void ConnectionView::interrogate()
 
 QString ConnectionView::targetName(quint16 ca) const
 {
-    return QString("%1 · CA %2").arg(_root->text(0)).arg(ca);
+    if (!ca)
+        return _root->text(0);
+    const auto name = _configuredStations.value(ca);
+    const auto address = name.isEmpty() ? QString("CA %1").arg(ca) : QString("%1 (CA %2)").arg(name).arg(ca);
+    return _root->text(0) + " · " + address;
 }
 
 void ConnectionView::syncClock()
@@ -365,6 +525,12 @@ void ConnectionView::logFrame(const QByteArray &frame, bool incoming)
 
 QTreeWidgetItem *ConnectionView::station(quint16 ca)
 {
+    _removedStations.remove(ca);
+    if (!_settings.ca) {
+        _settings.ca = ca;
+        _ca = ca;
+        emit statusChanged();
+    }
     if (!_stations.contains(ca)) {
         auto *item = new QTreeWidgetItem(_root, {QString("Station (CA %1)").arg(ca)});
         item->setIcon(0, AppIcons::icon("network"));
@@ -392,6 +558,8 @@ int ConnectionView::pointRow(quint16 ca, quint32 ioa)
 void ConnectionView::receive(const QIecAsdu &a)
 {
     if (a.cause.test || a.cause.negative || !a.commonAddress || a.commonAddress == 65535)
+        return;
+    if (_removedStations.contains(a.commonAddress))
         return;
     const auto type = QIec::toString(a.type());
     for (const auto &object : a.objects) {

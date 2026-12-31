@@ -2,14 +2,16 @@
 
 #include "iec60870/connectionsettings.h"
 #include <QMap>
+#include <QSet>
 
 struct SessionConnection
 {
     int id = 0;
     ConnectionSettings settings;
     QMap<QPair<quint16, quint32>, QString> names;
-    // Explicit secondary CAs, including stations that have never sent a point.
+    // Secondary CAs and optional names for any configured station.
     QMap<quint16, QString> stations;
+    QSet<quint16> removedStations;
 };
 
 namespace SessionFile {

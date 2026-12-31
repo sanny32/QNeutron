@@ -5,6 +5,7 @@
 #include <QJsonObject>
 #include <QSaveFile>
 #include <QSet>
+#include <algorithm>
 
 namespace {
 constexpr int version = 1;
@@ -13,6 +14,16 @@ QJsonObject encode(const SessionConnection &connection)
 {
     const auto &s = connection.settings;
     QJsonObject entry{{"id", connection.id}, {"protocol", s.serial ? 101 : 104}, {"ca", s.ca}};
+    if (!s.ca)
+        entry["ca"] = QJsonValue::Null;
+    if (!connection.removedStations.isEmpty()) {
+        QJsonArray removed;
+        auto addresses = connection.removedStations.values();
+        std::sort(addresses.begin(), addresses.end());
+        for (auto ca : addresses)
+            removed.append(ca);
+        entry["removedStations"] = removed;
+    }
     if (!s.name.isEmpty())
         entry["name"] = s.name;
     if (s.serial) {
@@ -24,8 +35,12 @@ QJsonObject encode(const SessionConnection &connection)
         entry["port"] = s.port;
     }
     QJsonArray stations;
-    for (auto [ca, name] : connection.stations.asKeyValueRange())
-        stations.append(QJsonObject{{"ca", ca}, {"name", name}});
+    for (auto [ca, name] : connection.stations.asKeyValueRange()) {
+        if (ca == s.ca)
+            entry["stationName"] = name;
+        else
+            stations.append(QJsonObject{{"ca", ca}, {"name", name}});
+    }
     if (!stations.isEmpty())
         entry["stations"] = stations;
     QJsonArray names;
@@ -39,9 +54,9 @@ bool decode(const QJsonObject &entry, SessionConnection &connection)
 {
     auto &s = connection.settings;
     const int protocol = entry["protocol"].toInt();
-    const int ca = entry["ca"].toInt();
+    const int ca = entry["ca"].isNull() ? 0 : entry["ca"].toInt(-1);
     connection.id = entry["id"].toInt();
-    if (connection.id < 1 || ca < 1 || ca > 65534 || !entry["points"].isArray())
+    if (connection.id < 1 || (!ca && !entry["ca"].isNull()) || ca < 0 || ca > 65534 || !entry["points"].isArray())
         return false;
     if (entry.contains("name") && !entry["name"].isString())
         return false;
@@ -65,13 +80,28 @@ bool decode(const QJsonObject &entry, SessionConnection &connection)
     } else {
         return false;
     }
+    if (entry.contains("stationName")) {
+        if (!ca || !entry["stationName"].isString())
+            return false;
+        connection.stations.insert(ca, entry["stationName"].toString().trimmed());
+    }
+    if (entry.contains("removedStations") && !entry["removedStations"].isArray())
+        return false;
+    const auto removed = entry["removedStations"].toArray();
+    for (const auto &value : removed) {
+        const int address = value.toInt();
+        if (address < 1 || address > 65534 || address == ca)
+            return false;
+        connection.removedStations.insert(address);
+    }
     if (entry.contains("stations") && !entry["stations"].isArray())
         return false;
     const auto stations = entry["stations"].toArray();
     for (const auto &value : stations) {
         const auto station = value.toObject();
         const int address = station["ca"].toInt();
-        if (address < 1 || address > 65534 || address == ca || connection.stations.contains(address)
+        if (!ca || address < 1 || address > 65534 || address == ca || connection.stations.contains(address)
+            || connection.removedStations.contains(address)
             || (station.contains("name") && !station["name"].isString()))
             return false;
         connection.stations.insert(address, station["name"].toString().trimmed());
@@ -82,7 +112,8 @@ bool decode(const QJsonObject &entry, SessionConnection &connection)
         const int station = point["ca"].toInt();
         const int ioa = point["ioa"].toInt(-1);
         const auto name = point["name"].toString();
-        if (station < 1 || station > 65534 || ioa < 0 || ioa > 0xffffff || name.isEmpty())
+        if (!ca || station < 1 || station > 65534 || connection.removedStations.contains(station)
+            || ioa < 0 || ioa > 0xffffff || name.isEmpty())
             return false;
         const auto key = qMakePair(quint16(station), quint32(ioa));
         if (connection.names.contains(key))
