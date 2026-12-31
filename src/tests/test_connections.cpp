@@ -150,6 +150,9 @@ int sharedConnectionTest(AppTheme &theme)
 
     QTimer::singleShot(0, [] {
         auto *dialog = QApplication::activeModalWidget();
+        if (dialog->findChild<QComboBox *>("protocol") || !dialog->findChild<QLineEdit *>("host")->isVisible()
+            || dialog->findChild<QComboBox *>("serialPort")->isVisible())
+            qFatal("Unexpected protocol fields in TCP connection editor");
         if (dialog->findChild<QSpinBox *>("commonAddress"))
             qFatal("Multi-station connection exposes a common address");
         dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();

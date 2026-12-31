@@ -300,14 +300,12 @@ void MainWindow::editConnection()
     if (!view->root() || view->busy())
         return;
 
-    ConnectionDialog dialog(view->settings(), this, view->root()->childCount() <= 1);
-    dialog.setWindowTitle("Edit connection");
+    ConnectionDialog dialog(view->settings(), this, ConnectionDialog::Mode::Edit);
     if (dialog.exec() != QDialog::Accepted)
         return;
     auto settings = dialog.settings();
-    // Another station may have been discovered while the dialog was open.
-    if (view->root()->childCount() > 1)
-        settings.ca = view->settings().ca;
+    // The first station may have been discovered while the dialog was open.
+    settings.ca = view->settings().ca;
     if (view->settings().sameConnectionParameters(settings)) {
         if (view->settings().name != settings.name) {
             view->setConnectionName(settings.name);

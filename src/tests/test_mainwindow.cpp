@@ -173,6 +173,8 @@ int main(int argc, char **argv)
                 return 29;
             if (i) {
                 ConnectionDialog dialog({}, &window);
+                if (!dialog.findChild<QSpinBox *>("commonAddress"))
+                    qFatal("New connection requires a common address");
                 dialog.show();
                 app.processEvents();
                 auto *box = dialog.findChild<QDialogButtonBox *>();

@@ -120,17 +120,18 @@ int main(int argc, char **argv)
     auto editSerial = [&](QDialogButtonBox::StandardButton button, bool change) {
         QTimer::singleShot(0, [button, change] {
             auto *dialog = QApplication::activeModalWidget();
-            auto *protocol = dialog->findChild<QComboBox *>("protocol");
-            if (protocol->currentIndex() != 1 || dialog->findChild<QSpinBox *>("linkAddress")->value()
-                || dialog->findChild<QComboBox *>("serialPort")->currentText() != "TestPort"
+            auto *device = dialog->findChild<QComboBox *>("serialPort");
+            if (dialog->findChild<QComboBox *>("protocol") || dialog->findChild<QLineEdit *>("host")->isVisible()
+                || !device->isVisible() || device->currentText() != "TestPort"
+                || dialog->findChild<QSpinBox *>("linkAddress")->value()
                 || dialog->findChild<QSpinBox *>("baudRate")->value() != 19200)
                 qFatal("Serial settings not restored");
             if (change) {
                 dialog->findChild<QLineEdit *>("connectionName")->setText("  Подстанция №1  ");
-                protocol->setCurrentIndex(0);
-                dialog->findChild<QLineEdit *>("host")->setText("new.invalid");
-                dialog->findChild<QSpinBox *>("commonAddress")->setValue(12);
+                device->setCurrentText("NewPort");
             }
+            if (dialog->findChild<QSpinBox *>("commonAddress"))
+                qFatal("Edit connection exposes a common address");
             dialog->findChild<QDialogButtonBox *>()->button(button)->click();
         });
         edit->trigger();
@@ -141,16 +142,16 @@ int main(int argc, char **argv)
         return 17;
     editSerial(QDialogButtonBox::Ok, true);
     if (!window.isWindowModified() || tree->topLevelItemCount() != 2 || active()->root() != root
-        || root->text(0) != "Подстанция №1 (new.invalid:2404)" || tree->currentItem() != root->child(0)
+        || root->text(0) != "Подстанция №1 (NewPort)" || tree->currentItem() != root->child(0)
         || active()->connected() || !window.saveSession(path) || !window.openSession(path))
         return 18;
     root = tree->topLevelItem(1);
     tree->setCurrentItem(root->child(0));
     points = active()->findChild<QTableWidget *>("points");
-    if (active()->settings().serial || active()->settings().ca != 12 || active()->settings().host != "new.invalid"
-        || active()->settings().name != "Подстанция №1" || root->text(0) != "Подстанция №1 (new.invalid:2404)"
-        || root->childCount() != 2 || !points->isRowHidden(0))
+    if (!active()->settings().serial || active()->settings().ca != serial.ca
+        || active()->settings().line.portName != "NewPort"
+        || active()->settings().name != "Подстанция №1" || root->text(0) != "Подстанция №1 (NewPort)"
+        || root->childCount() != 1 || points->rowCount() != 1)
         return 19;
-    tree->setCurrentItem(root->child(1));
     return !points->isRowHidden(0) && points->item(0, 1)->text() == "Edited" ? 0 : 15;
 }

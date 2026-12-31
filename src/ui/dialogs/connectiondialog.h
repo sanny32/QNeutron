@@ -6,8 +6,10 @@
 class ConnectionDialog : public QDialog
 {
 public:
+    enum class Mode { Create, Edit };
+
     explicit ConnectionDialog(const ConnectionSettings &initial, QWidget *parent = nullptr,
-                              bool showCommonAddress = true);
+                              Mode mode = Mode::Create);
     ConnectionSettings settings() const { return _settings; }
 
 private:
