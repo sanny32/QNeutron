@@ -27,10 +27,8 @@ const char *const kModeKey = "appearance/theme";
 AppTheme::AppTheme(QObject *parent)
     : QObject(parent)
 {
-#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
     connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged,
             this, &AppTheme::applyPalette);
-#endif
 }
 
 ///
@@ -80,14 +78,12 @@ bool AppTheme::isDark() const
 ///
 void AppTheme::apply()
 {
-#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
     Qt::ColorScheme scheme = Qt::ColorScheme::Unknown;
     if (_mode == Mode::Light)
         scheme = Qt::ColorScheme::Light;
     else if (_mode == Mode::Dark)
         scheme = Qt::ColorScheme::Dark;
     QGuiApplication::styleHints()->setColorScheme(scheme);
-#endif
     applyPalette();
 }
 
@@ -96,12 +92,7 @@ void AppTheme::apply()
 ///
 void AppTheme::applyPalette()
 {
-#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
     bool dark = QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark;
-#else
-    static const bool systemDark = AppPalette::isDark(QApplication::palette());
-    bool dark = systemDark;
-#endif
     if (_mode != Mode::System)
         dark = _mode == Mode::Dark;
     if (_applied && dark == _dark)

@@ -88,9 +88,7 @@ QPalette build(bool dark)
     palette.setColor(QPalette::Shadow, dark ? QColor(0x080808) : scheme.border.darker(150));
     palette.setColor(QPalette::Highlight, scheme.highlight);
     palette.setColor(QPalette::HighlightedText, scheme.highlightedText);
-#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
     palette.setColor(QPalette::Accent, scheme.highlight);
-#endif
     palette.setColor(QPalette::Link, scheme.link);
     palette.setColor(QPalette::LinkVisited, scheme.link);
     palette.setColor(QPalette::ToolTipBase, scheme.toolTipBase);
