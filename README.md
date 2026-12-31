@@ -7,6 +7,29 @@
 
 ## Building
 
+The build scripts prepare dependencies and build QNeutron in Release mode
+with Ninja. Run one of the following commands from the repository root.
+
+```powershell
+# Windows (PowerShell)
+.\build.ps1
+.\build.ps1 -Tests
+.\build.ps1 -InstallPrefix "D:\Apps\QNeutron"
+```
+
+```sh
+# Linux and macOS (Bash)
+./build.sh
+./build.sh --tests
+./build.sh --install="$HOME/.local"
+```
+
+Use `-Help` (PowerShell) or `--help` (Bash) to list all options.
+See [BUILDING.md](BUILDING.md) for dependency installation, offline builds,
+testing and installation paths.
+
+### Manual CMake configuration
+
 Configure the project from the repository root.
 
 ```sh
@@ -18,5 +41,3 @@ cmake -S src -B build
 | `QNEUTRON_BUILD_TESTS` | `OFF` | Build the test suite. |
 | `QNEUTRON_QIEC60870_TAG` | `main` | QIec60870 Git branch, tag or commit to fetch. |
 | `QNEUTRON_USE_SYSTEM_QIEC60870` | `OFF` | Use an installed QIec60870 package. |
-
-See [BUILDING.md](BUILDING.md) for offline builds and test instructions.
