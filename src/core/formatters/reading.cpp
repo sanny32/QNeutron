@@ -42,3 +42,20 @@ Reading reading(const QIecInformationObject &object)
             return {};
     }, object.payload);
 }
+
+QString commandDetail(const QIecInformationObject &object, CommandContext context)
+{
+    if (std::holds_alternative<QIecClockSynchronizationCommand>(object.payload))
+        return "Clock sync " + timeTag(object);
+    auto describe = [context](bool select, bool on) {
+        const auto label = context == CommandContext::Operation
+            ? (select ? "Select before operate" : "Direct execute")
+            : (select ? "Select" : "Execute");
+        return QString("%1, value=%2").arg(label, on ? "On" : "Off");
+    };
+    if (auto sc = std::get_if<QIecSingleCommand>(&object.payload))
+        return describe(sc->select, sc->value);
+    if (auto dc = std::get_if<QIecDoubleCommand>(&object.payload))
+        return describe(dc->select, dc->value == QIecDoubleCommandState::On);
+    return {};
+}

@@ -5,5 +5,7 @@
         <file alias="zap.svg">res/icons/zap.svg</file>
         <file alias="theme.svg">res/icons/theme.svg</file>
         <file alias="search.svg">res/icons/search.svg</file>
+        <file alias="clock.svg">res/icons/clock.svg</file>
+        <file alias="command.svg">res/icons/command.svg</file>
     </qresource>
 </RCC>

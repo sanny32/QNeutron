@@ -3,6 +3,7 @@
 #include "apptheme.h"
 #include "style/appstyle.h"
 #include "dialogs/connectiondialog.h"
+#include "dialogs/commanddialog.h"
 #include "formatters/reading.h"
 #include "iec60870/trafficdecoder.h"
 #include <QtWidgets>
@@ -181,7 +182,11 @@ MainWindow::MainWindow(AppTheme &theme)
             logEvent("General interrogation rejected locally");
     });
     _interrogate->setObjectName("generalInterrogation");
-    _interrogate->setEnabled(false);
+    _clock = menu->addAction(AppIcons::icon("clock"), "Clock sync", this, &MainWindow::syncClock);
+    _clock->setObjectName("clockSync");
+    _command = menu->addAction(AppIcons::icon("command"), "Send command…", this, &MainWindow::sendCommand);
+    _command->setObjectName("sendCommand");
+    updateActions();
 
     auto *central = new QWidget;
     setCentralWidget(central);
@@ -194,12 +199,14 @@ MainWindow::MainWindow(AppTheme &theme)
     buttons->setContentsMargins(4, 1, 4, 1);
     buttons->setSpacing(4);
     buttons->addWidget(toolbarButton(_toggle));
-    auto *separator = new QFrame;
-    separator->setFrameShape(QFrame::StyledPanel);
-    separator->setProperty(AppStyle::separatorProperty, true);
-    separator->setFixedSize(1, 22);
-    buttons->addWidget(separator);
-    buttons->addWidget(toolbarButton(_interrogate));
+    for (auto *action : {_interrogate, _clock, _command}) {
+        auto *separator = new QFrame;
+        separator->setFrameShape(QFrame::StyledPanel);
+        separator->setProperty(AppStyle::separatorProperty, true);
+        separator->setFixedSize(1, 22);
+        buttons->addWidget(separator);
+        buttons->addWidget(toolbarButton(action));
+    }
     buttons->addStretch();
     auto *view = menuBar()->addMenu("&View");
     auto *showBar = view->addAction("Connection toolbar");
@@ -309,6 +316,11 @@ MainWindow::MainWindow(AppTheme &theme)
     connect(_search, &QLineEdit::textChanged, this, &MainWindow::filter);
     connect(_types, &QComboBox::currentIndexChanged, this, &MainWindow::filter);
 
+    connect(&_connection, &ConnectionController::busyChanged, this, &MainWindow::updateActions);
+    connect(&_connection, &ConnectionController::operationEvent, this, [this](const QString &event) {
+        logEvent(event);
+        statusBar()->showMessage(event, 4000);
+    });
     connect(&_connection, &ConnectionController::readyChanged, this, &MainWindow::setReady);
     connect(&_connection, &ConnectionController::asduReceived, this, &MainWindow::receive);
     connect(&_connection, &ConnectionController::frameTransferred, this, &MainWindow::logFrame);
@@ -318,12 +330,63 @@ MainWindow::MainWindow(AppTheme &theme)
         statusBar()->showMessage(error, 8000);
     });
     connect(&_connection, &ConnectionController::closed, this, [this] {
-        _interrogate->setEnabled(false);
+        _ready = false;
+        updateActions();
         updateIndicator();
         _toggle->setText("Connect…");
         _state->setText("Disconnected");
         logEvent("Disconnected");
     });
+}
+
+void MainWindow::updateActions()
+{
+    for (auto *action : {_interrogate, _clock, _command})
+        action->setEnabled(_ready && !_connection.busy());
+}
+
+QString MainWindow::targetName(quint16 ca) const
+{
+    return QString("%1 · CA %2").arg(_tree->topLevelItem(0)->text(0)).arg(ca);
+}
+
+void MainWindow::syncClock()
+{
+    const auto ca = selectedAddress();
+    QDialog dialog(this);
+    dialog.setWindowTitle("Clock sync");
+    auto *form = new QFormLayout(&dialog);
+    auto *target = new QLabel(targetName(ca));
+    target->setTextFormat(Qt::PlainText);
+    form->addRow("Station", target);
+    auto *zone = new QComboBox;
+    zone->addItems({"Local computer time", "UTC"});
+    form->addRow("Set station clock to", zone);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
+    buttons->addButton("Synchronize", QDialogButtonBox::AcceptRole);
+    buttons->button(QDialogButtonBox::Cancel)->setDefault(true);
+    form->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    connect(&_connection, &ConnectionController::readyChanged, &dialog, &QDialog::reject);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    const auto time = zone->currentIndex() == 0 ? QDateTime::currentDateTime() : QDateTime::currentDateTimeUtc();
+    if (!_connection.synchronizeClock(ca, time))
+        logEvent("Clock synchronization rejected locally");
+}
+
+void MainWindow::sendCommand()
+{
+    const auto ca = selectedAddress();
+    const int row = _points->currentRow();
+    const bool selected = row >= 0 && !_points->isRowHidden(row) && _points->item(row, IOA)->isSelected();
+    const auto ioa = selected ? _points->item(row, IOA)->text().toUInt() : 0;
+    const bool doublePoint = selected && _points->item(row, Type)->text().startsWith("M_DP_");
+    CommandDialog dialog(targetName(ca), ioa, doublePoint, this);
+    connect(&_connection, &ConnectionController::readyChanged, &dialog, &QDialog::reject);
+    if (dialog.exec() == QDialog::Accepted && !_connection.sendCommand(ca, dialog.command()))
+        logEvent("Command rejected locally");
 }
 
 void MainWindow::configure()
@@ -369,7 +432,7 @@ void MainWindow::closeConnection()
 
 void MainWindow::updateIndicator()
 {
-    const auto kind = _interrogate->isEnabled() ? StatusKind::Good :
+    const auto kind = _ready ? StatusKind::Good :
                       _connection.hasEndpoint() ? StatusKind::Warning : StatusKind::Inactive;
     auto icon = AppIcons::statusDot(kind);
     _indicator->setPixmap(icon.pixmap(16, 16));
@@ -379,7 +442,8 @@ void MainWindow::updateIndicator()
 
 void MainWindow::setReady(bool active)
 {
-    _interrogate->setEnabled(active);
+    _ready = active;
+    updateActions();
     updateIndicator();
     const QString peer = _settings.serial ? _settings.line.portName :
                          QString("%1:%2").arg(_settings.host).arg(_settings.port);

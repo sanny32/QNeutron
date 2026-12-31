@@ -1,6 +1,7 @@
 #include "mainwindow.h"
 #include "dialogs/connectiondialog.h"
 #include <QDialogButtonBox>
+#include <QSpinBox>
 #include <QPushButton>
 #include <QPainter>
 #include <QStyleOptionButton>
@@ -36,6 +37,10 @@ int main(int argc, char **argv)
     theme.applySavedMode();
     MainWindow window(theme);
     auto *gi = window.findChild<QAction *>("generalInterrogation");
+    auto *clock = window.findChild<QAction *>("clockSync");
+    auto *command = window.findChild<QAction *>("sendCommand");
+    if (!clock || !command || clock->isEnabled() || command->isEnabled())
+        return 24;
     auto *table = window.findChild<QTableWidget *>("points");
     if (!gi || !table || table->rowCount() || gi->isEnabled())
         return 5;
@@ -98,6 +103,24 @@ int main(int argc, char **argv)
         tree->setCurrentItem(root->child(0));
         if (!gi->isEnabled() || table->item(0, 4)->icon().isNull())
             return 15;
+        table->selectRow(0);
+        for (auto *action : {clock, command}) {
+            if (!action->isEnabled() || action->icon().isNull())
+                return 25;
+            bool valid = false;
+            QTimer::singleShot(0, [&] {
+                auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                if (!dialog)
+                    return;
+                auto *ioa = dialog->findChild<QSpinBox *>();
+                valid = action == clock ? dialog->windowTitle() == "Clock sync"
+                                        : ioa && ioa->value() == table->item(0, 0)->text().toInt();
+                dialog->reject();
+            });
+            action->trigger();
+            if (!valid)
+                return 26;
+        }
         table->item(1, 1)->setText("Interlock active");
         const auto actions = button->menu()->actions();
         for (int i : {2, 1, 0}) {
@@ -165,12 +188,14 @@ int main(int argc, char **argv)
         if (!sent && gi->isEnabled()) {
             sent = true;
             gi->trigger();
+            if (clock->isEnabled() || command->isEnabled())
+                app.exit(27);
         }
         if (table->rowCount() == 2) {
             bool ok = !table->isRowHidden(0) && table->item(0, 0)->text() == "100"
                 && table->item(0, 3)->text() == "On" && table->item(1, 3)->text() == "Off";
             window.closeConnection();
-            app.exit(ok && !gi->isEnabled() ? 0 : 3);
+            app.exit(ok && !gi->isEnabled() && !clock->isEnabled() && !command->isEnabled() ? 0 : 3);
         }
     });
     poll.start(20);

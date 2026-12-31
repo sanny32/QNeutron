@@ -13,6 +13,12 @@ int main()
     if (point.summary != "IOA=1001, value=On, COT=3 (Spontaneous)")
         return 5;
 
+    const auto select = TrafficDecoder::decode(QByteArray::fromHex("680e000000002d0106000100e9030081"), settings);
+    const auto execute = TrafficDecoder::decode(QByteArray::fromHex("680e000000002e0106000100e9030001"), settings);
+    if (!select.summary.contains("IOA=1001, Select, value=On")
+        || !execute.summary.contains("IOA=1001, Execute, value=Off"))
+        return 6;
+
     settings.serial = true;
     const auto serial = TrafficDecoder::decode(QByteArray::fromHex("680c0c685301640106002a0000000014fd16"), settings);
     if (serial.format != "Variable" || serial.type != tcp.type || serial.ca != tcp.ca)

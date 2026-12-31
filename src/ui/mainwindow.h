@@ -20,6 +20,10 @@ public:
 
 private:
     void configure();
+    void sendCommand();
+    void syncClock();
+    void updateActions();
+    QString targetName(quint16 ca) const;
     void setReady(bool active);
     void updateIndicator();
     void logEvent(const QString &message);
@@ -34,6 +38,9 @@ private:
     ConnectionController _connection;
     QAction *_toggle;
     QAction *_interrogate;
+    QAction *_clock;
+    QAction *_command;
+    bool _ready = false;
     QTreeWidget *_tree;
     QTableWidget *_points;
     QTableWidget *_traffic;

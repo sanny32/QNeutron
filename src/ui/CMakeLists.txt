@@ -11,6 +11,8 @@ add_library(qneutron_ui STATIC
     style/appstyle.h
     mainwindow.cpp
     mainwindow.h
+    dialogs/commanddialog.cpp
+    dialogs/commanddialog.h
     dialogs/connectiondialog.cpp
     dialogs/connectiondialog.h
 )

@@ -11,3 +11,8 @@ set_tests_properties(workspace PROPERTIES TIMEOUT 15 LABELS integration)
 add_executable(test_trafficdecoder test_trafficdecoder.cpp)
 target_link_libraries(test_trafficdecoder PRIVATE qneutron_core)
 add_test(NAME trafficdecoder COMMAND test_trafficdecoder)
+
+add_executable(test_commands test_commands.cpp)
+target_link_libraries(test_commands PRIVATE qneutron_core)
+add_test(NAME commands COMMAND test_commands)
+set_tests_properties(commands PROPERTIES TIMEOUT 15 LABELS integration)

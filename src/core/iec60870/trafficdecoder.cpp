@@ -30,6 +30,8 @@ TrafficDecoder::Frame TrafficDecoder::decode(const QByteArray &frame, const Conn
                 QString detail = QString("IOA=%1").arg(first.address);
                 if (auto gi = std::get_if<QIecInterrogationCommand>(&first.payload))
                     detail = QString("General interrogation (QOI=%1)").arg(gi->qualifier);
+                else if (const auto command = commandDetail(first, CommandContext::Frame); !command.isEmpty())
+                    detail += ", " + command;
                 else if (const auto point = reading(first); !point.value.isEmpty())
                     detail += ", value=" + point.value;
                 if (a->objects.size() > 1)
