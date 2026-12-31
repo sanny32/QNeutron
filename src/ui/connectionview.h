@@ -21,9 +21,9 @@ public:
     void applySettings(const ConnectionSettings &settings);
     SessionConnection snapshot() const;
     void selectStation(quint16 ca);
+    void addStation();
     void editStation();
     void removeStation();
-    int nextStationAddress() const;
     void open();
     void interrogate();
     void syncClock();
@@ -58,6 +58,8 @@ private:
     void filterRow(int row);
     QTreeWidgetItem *station(quint16 ca);
     void clearStationPoints(quint16 ca, quint16 newCa = 0);
+    int nextStationAddress() const;
+    void configureStation(quint16 oldCa);
     void setStationName(quint16 ca, const QString &name);
 
     int _id = 0;

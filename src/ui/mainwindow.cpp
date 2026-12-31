@@ -118,19 +118,7 @@ MainWindow::MainWindow(AppTheme &theme)
     auto *menu = menuBar()->addMenu("&Connection");
     auto *add = menu->addAction(AppIcons::icon("add"), "New connection…", this, &MainWindow::configure);
     add->setShortcut(QKeySequence::New);
-    _addStation = menu->addAction("Add station…", this, [this] {
-        auto settings = _current->settings();
-        bool accepted = false;
-        const int ca = QInputDialog::getInt(this, "Add station", "Common address",
-                                            _current->nextStationAddress(),
-                                            1, 65534, 1, &accepted);
-        if (accepted) {
-            settings.ca = ca;
-            settings.name.clear();
-            auto *item = _current->mergeStations({_current->id(), settings, {}, {}, {}});
-            _tree->setCurrentItem(item);
-        }
-    });
+    _addStation = menu->addAction("Add station…", this, [this] { _current->addStation(); });
     _addStation->setObjectName("addStation");
     _toggle = menu->addAction(AppIcons::icon("link"), "Connect", this, [this] {
         if (_current->connected())

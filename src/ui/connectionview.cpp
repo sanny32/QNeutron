@@ -327,13 +327,22 @@ void ConnectionView::clearStationPoints(quint16 ca, quint16 newCa)
     filter();
 }
 
+void ConnectionView::addStation()
+{
+    if (_root && (!_settings.serial || !_settings.ca))
+        configureStation(0);
+}
+
 void ConnectionView::editStation()
 {
-    const auto oldCa = _ca;
-    if (busy() || !_stations.contains(oldCa))
-        return;
+    if (!busy() && _stations.contains(_ca))
+        configureStation(_ca);
+}
+
+void ConnectionView::configureStation(quint16 oldCa)
+{
     QDialog dialog(this);
-    dialog.setWindowTitle("Edit station");
+    dialog.setWindowTitle(oldCa ? "Edit station" : "Add station");
     auto *form = new QFormLayout(&dialog);
     auto *name = new QLineEdit(_configuredStations.value(oldCa));
     name->setObjectName("stationName");
@@ -342,7 +351,7 @@ void ConnectionView::editStation()
     auto *address = new QSpinBox;
     address->setObjectName("commonAddress");
     address->setRange(1, 65534);
-    address->setValue(oldCa);
+    address->setValue(oldCa ? oldCa : nextStationAddress());
     form->addRow("Common address", address);
     auto *warning = new QLabel("This address is already in use.");
     form->addRow(warning);
@@ -366,12 +375,22 @@ void ConnectionView::editStation()
 
     const quint16 ca = address->value();
     const auto label = name->text().trimmed();
+    if (oldCa != ca && _stations.contains(ca))
+        return;
+    if (!oldCa) {
+        if (_settings.serial && _settings.ca)
+            return;
+        auto *item = station(ca);
+        setStationName(ca, label);
+        _root->setExpanded(true);
+        _root->treeWidget()->setCurrentItem(item);
+        emit configurationChanged();
+        return;
+    }
     if (oldCa == ca && label == _configuredStations.value(ca))
         return;
     const auto previous = targetName(oldCa);
     if (oldCa != ca) {
-        if (_stations.contains(ca))
-            return;
         auto *item = _stations.take(oldCa);
         _stations.insert(ca, item);
         item->setData(0, Qt::UserRole, ca);

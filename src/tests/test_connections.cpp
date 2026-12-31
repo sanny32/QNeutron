@@ -119,12 +119,24 @@ int sharedConnectionTest(AppTheme &theme)
     if (!addStation || !addStation->isEnabled())
         return 13;
     QTimer::singleShot(0, [] {
-        auto *dialog = qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
-        dialog->setIntValue(3);
-        dialog->accept();
+        auto *dialog = QApplication::activeModalWidget();
+        auto *name = dialog->findChild<QLineEdit *>("stationName");
+        auto *address = dialog->findChild<QSpinBox *>("commonAddress");
+        auto *ok = dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
+        if (!name->text().isEmpty() || address->value() != 3)
+            qFatal("Expected an empty name and the first free station address");
+        address->setValue(2);
+        if (ok->isEnabled())
+            qFatal("Adding a duplicate station address must be blocked");
+        name->setText("  Reserve  ");
+        address->setValue(5);
+        if (!ok->isEnabled())
+            qFatal("A free station address must be accepted");
+        ok->click();
     });
     addStation->trigger();
-    if (!window.isWindowModified() || root->childCount() != 3 || sockets != 1)
+    if (!window.isWindowModified() || root->childCount() != 3 || sockets != 1
+        || tree->currentItem() != root->child(2) || tree->currentItem()->text(0) != "Reserve (CA 5)")
         return 7;
     auto *shared = window.findChild<ConnectionView *>();
     QTimer::singleShot(0, [] {
@@ -145,7 +157,8 @@ int sharedConnectionTest(AppTheme &theme)
         return 9;
     auto *view = window.findChild<ConnectionView *>();
     const auto saved = view->snapshot();
-    if (saved.names.value({1, 100}) != "First" || saved.names.value({2, 100}) != "Second")
+    if (saved.names.value({1, 100}) != "First" || saved.names.value({2, 100}) != "Second"
+        || saved.stations.value(4) != "Reserve")
         return 10;
 
     QTimer::singleShot(0, [] {
