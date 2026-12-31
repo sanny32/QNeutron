@@ -39,6 +39,8 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
+Options:
+
 | Option | Default | Description |
 |--------|---------|-------------|
 | `QNEUTRON_BUILD_TESTS` | `OFF` | Build the test suite. |
