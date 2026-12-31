@@ -48,7 +48,10 @@ ConnectionDialog::ConnectionDialog(const ConnectionSettings &initial, QWidget *p
         buttons->button(QDialogButtonBox::Ok)->setEnabled(
             !(serial ? device->currentText() : host->text()).trimmed().isEmpty());
     };
-    connect(protocol, &QComboBox::currentIndexChanged, this, refresh);
+    connect(protocol, &QComboBox::currentIndexChanged, this, [this, refresh] {
+        refresh();
+        adjustSize();
+    });
     connect(device, &QComboBox::currentTextChanged, this, refresh);
     connect(host, &QLineEdit::textChanged, this, refresh);
     connect(buttons, &QDialogButtonBox::accepted, this, [this, protocol, host, port, device, baud, link, ca] {

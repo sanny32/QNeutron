@@ -252,6 +252,9 @@ void AppStyle::drawPrimitive(PrimitiveElement element, const QStyleOption *optio
             return;
         }
     }
+    // Fusion draws a separate focus frame over the custom tree text margins.
+    if (element == PE_FrameFocusRect && qobject_cast<const QTreeView *>(widget))
+        return;
     if (element == PE_PanelItemViewItem && option->state.testFlag(State_Selected)) {
         painter->fillRect(option->rect, option->palette.highlight());
         return;

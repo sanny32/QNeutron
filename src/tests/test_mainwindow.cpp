@@ -5,6 +5,7 @@
 #include <QPushButton>
 #include <QPainter>
 #include <QStyleOptionButton>
+#include <QStyleOptionViewItem>
 #include <QComboBox>
 #include <QApplication>
 #include <QTableWidget>
@@ -81,6 +82,7 @@ int main(int argc, char **argv)
             || renderButton(QStyle::State_Sunken) == hover)
             return 21;
         auto *root = new QTreeWidgetItem(tree, {"RTU-01 (192.168.1.10:2404)"});
+        root->setFlags(root->flags() & ~Qt::ItemIsSelectable);
         root->setExpanded(true);
         QIecAsdu sample;
         sample.commonAddress = 1;
@@ -130,6 +132,25 @@ int main(int argc, char **argv)
                 return 9;
             if (i && AppPalette::isDark(table->palette()) != (i == 2))
                 return 10;
+            auto renderRow = [tree, root](QStyle::State state) {
+                QStyleOptionViewItem option;
+                option.initFrom(tree);
+                option.state = QStyle::State_Enabled | QStyle::State_Active | state;
+                option.rect = QRect(0, 0, 260, 32);
+                option.features = QStyleOptionViewItem::HasDisplay | QStyleOptionViewItem::HasDecoration;
+                option.text = root->text(0);
+                option.icon = root->icon(0);
+                option.decorationSize = tree->iconSize();
+                QImage image(option.rect.size(), QImage::Format_ARGB32_Premultiplied);
+                image.fill(option.palette.base().color());
+                QPainter painter(&image);
+                tree->style()->drawControl(QStyle::CE_ItemViewItem, &option, &painter, tree);
+                return image;
+            };
+            const auto focus = QStyle::State_HasFocus | QStyle::State_KeyboardFocusChange;
+            if (renderRow(focus) != renderRow(QStyle::State_None)
+                || renderRow(focus | QStyle::State_Selected) != renderRow(QStyle::State_Selected))
+                return 29;
             if (i) {
                 ConnectionDialog dialog({}, &window);
                 dialog.show();
@@ -146,10 +167,16 @@ int main(int argc, char **argv)
                 host->clear();
                 if (ok->isEnabled())
                     return 17;
-                dialog.findChild<QComboBox *>("protocol")->setCurrentIndex(1);
+                auto *protocol = dialog.findChild<QComboBox *>("protocol");
+                const auto tcpSize = dialog.size();
+                protocol->setCurrentIndex(1);
                 app.processEvents();
-                if (host->isVisible())
+                if (host->isVisible() || dialog.height() <= tcpSize.height())
                     return 18;
+                protocol->setCurrentIndex(0);
+                app.processEvents();
+                if (!host->isVisible() || dialog.size() != tcpSize)
+                    return 28;
             }
             AppTheme restored;
             restored.applySavedMode();
