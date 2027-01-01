@@ -2,6 +2,7 @@
 #include "iec60870/connectioncontroller.h"
 #include "dialogs/connectiondialog.h"
 #include <QClipboard>
+#include <QFileDialog>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QDialogButtonBox>
@@ -13,6 +14,7 @@
 #include <QComboBox>
 #include <QApplication>
 #include <QTableWidget>
+#include <QTabBar>
 #include <QHelpEvent>
 #include <QToolTip>
 #include <QTreeWidget>
@@ -32,6 +34,7 @@
 
 int main(int argc, char **argv)
 {
+    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     QApplication app(argc, argv);
     QTemporaryDir settingsDir;
     if (!settingsDir.isValid())
@@ -142,13 +145,63 @@ int main(int argc, char **argv)
         events->findChild<QAction *>("copyRows")->trigger();
         if (!app.clipboard()->text().endsWith("\tTest event") || events->findChild<QAction *>("copyHex"))
             return 36;
+        auto chooseCsv = [&](QTableWidget *log, const QString &action) {
+            const auto path = settingsDir.filePath(log->objectName() + action);
+            QTimer::singleShot(0, [path] {
+                auto *dialog = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+                if (!dialog || dialog->acceptMode() != QFileDialog::AcceptSave)
+                    qFatal("Expected a save dialog");
+                dialog->selectFile(path);
+                static_cast<QDialog *>(dialog)->accept();
+            });
+            log->findChild<QAction *>(action)->trigger();
+            return path + ".csv";
+        };
+        auto readCsv = [](const QString &path) {
+            QFile file(path);
+            if (!file.open(QIODevice::ReadOnly))
+                qFatal("Could not read exported log");
+            return QString::fromUtf8(file.readAll());
+        };
+        traffic->selectRow(1);
+        const auto frames = readCsv(chooseCsv(traffic, "saveLog"));
+        if (!frames.startsWith("Time,RX/TX,Format,ASDU,CA,Summary,HEX\r\n")
+            || !frames.contains("," + firstFrame + "\r\n")
+            || !frames.endsWith(",68 0E 00 00 02 00 01 01 03 00 01 00 E9 03 00 01\r\n"))
+            return 38;
+        controller->linkError("Ошибка, \"порт\"\nНедоступен");
+        const auto messages = readCsv(chooseCsv(events, "saveLog"));
+        if (!messages.startsWith("Time,Event\r\n") || !messages.contains(",Test event\r\n")
+            || !messages.endsWith(",\"Ошибка, \"\"порт\"\"\nНедоступен\"\r\n"))
+            return 39;
+        const auto trafficPath = chooseCsv(traffic, "recordLog");
+        const auto eventsPath = chooseCsv(events, "recordLog");
+        auto *recordTraffic = traffic->findChild<QAction *>("recordLog");
+        auto *recordEvents = events->findChild<QAction *>("recordLog");
+        if (recordTraffic->text() != "Stop recording" || recordEvents->text() != "Stop recording"
+            || readCsv(trafficPath) != "Time,RX/TX,Format,ASDU,CA,Summary,HEX\r\n"
+            || readCsv(eventsPath) != "Time,Event\r\n")
+            return 40;
         QTimer::singleShot(0, [] {
             auto *prompt = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
             prompt->button(QMessageBox::Yes)->click();
         });
         traffic->findChild<QAction *>("clearLog")->trigger();
-        if (traffic->rowCount() || events->rowCount() != eventCount)
+        if (traffic->rowCount() || events->rowCount() != eventCount + 1
+            || traffic->findChild<QAction *>("saveLog")->isEnabled())
             return 37;
+        controller->frameTransferred(QByteArray::fromHex("680407000000"), false);
+        controller->linkError("First event");
+        const auto recorded = readCsv(trafficPath);
+        if (!recorded.endsWith(",68 04 07 00 00 00\r\n") || !readCsv(eventsPath).contains(",First event\r\n"))
+            return 41;
+        recordTraffic->trigger();
+        controller->frameTransferred(QByteArray::fromHex("68040b000000"), true);
+        controller->linkError("Second event");
+        recordEvents->trigger();
+        controller->linkError("After stop");
+        if (readCsv(trafficPath) != recorded || !readCsv(eventsPath).endsWith(",Second event\r\n"))
+            return 42;
         const int nameWidth = table->columnWidth(1);
         table->setColumnWidth(1, 45);
         if (!showTip(table, 1) || QToolTip::text() != "Local mode")
@@ -187,25 +240,41 @@ int main(int argc, char **argv)
                 return 9;
             if (i && AppPalette::isDark(table->palette()) != (i == 2))
                 return 10;
-            auto renderRow = [tree, root](QStyle::State state) {
+            auto *tabs = window.findChild<QTabBar *>();
+            for (int active : {1, 0}) {
+                tabs->setCurrentIndex(active);
+                const auto image = tabs->grab().toImage();
+                auto sample = [&](int index, int offset) {
+                    const auto rect = tabs->tabRect(index);
+                    return image.pixelColor(QPoint(rect.center().x(), rect.bottom() - offset) * image.devicePixelRatio());
+                };
+                if (sample(active, 0) != tabs->palette().color(QPalette::Window)
+                    || sample(1 - active, 0) != tabs->palette().color(QPalette::Mid)
+                    || sample(active, 3) != sample(active, 0)
+                    || sample(1 - active, 3) != tabs->palette().color(QPalette::Base))
+                    return 43;
+            }
+            auto renderRow = [root](QAbstractItemView *view, QStyle::State state) {
                 QStyleOptionViewItem option;
-                option.initFrom(tree);
+                option.initFrom(view);
                 option.state = QStyle::State_Enabled | QStyle::State_Active | state;
                 option.rect = QRect(0, 0, 260, 32);
                 option.features = QStyleOptionViewItem::HasDisplay | QStyleOptionViewItem::HasDecoration;
                 option.text = root->text(0);
                 option.icon = root->icon(0);
-                option.decorationSize = tree->iconSize();
+                option.decorationSize = view->iconSize();
                 QImage image(option.rect.size(), QImage::Format_ARGB32_Premultiplied);
                 image.fill(option.palette.base().color());
                 QPainter painter(&image);
-                tree->style()->drawControl(QStyle::CE_ItemViewItem, &option, &painter, tree);
+                view->style()->drawControl(QStyle::CE_ItemViewItem, &option, &painter, view);
                 return image;
             };
             const auto focus = QStyle::State_HasFocus | QStyle::State_KeyboardFocusChange;
-            if (renderRow(focus) != renderRow(QStyle::State_None)
-                || renderRow(focus | QStyle::State_Selected) != renderRow(QStyle::State_Selected))
-                return 29;
+            for (QAbstractItemView *view : QList<QAbstractItemView *>{tree, events, traffic, table}) {
+                if (renderRow(view, focus) != renderRow(view, QStyle::State_None)
+                    || renderRow(view, focus | QStyle::State_Selected) != renderRow(view, QStyle::State_Selected))
+                    return 29;
+            }
             if (i) {
                 ConnectionDialog dialog({}, &window);
                 if (!dialog.findChild<QSpinBox *>("commonAddress"))

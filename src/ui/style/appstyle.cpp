@@ -30,6 +30,7 @@
 #include <QStyleOptionTab>
 #include <QStyleOptionViewItem>
 #include <QTreeView>
+#include <QTableView>
 #include <QWidget>
 
 #include "appcolors.h"
@@ -40,8 +41,7 @@
 namespace {
 
 // Heights are fixed to the design so the proportions hold with any system font.
-constexpr int kTabGap = 2;
-constexpr int kTabPadding = 22;
+constexpr int kTabPadding = 12;
 constexpr int kTabHeight = 32;
 constexpr int kToolbarExtraWidth = 38;
 constexpr int kToolbarHeight = 34;
@@ -234,6 +234,12 @@ AppStyle::AppStyle()
 void AppStyle::drawPrimitive(PrimitiveElement element, const QStyleOption *option, QPainter *painter,
                              const QWidget *widget) const
 {
+    if (element == PE_FrameTabBarBase) {
+        const auto &rect = option->rect;
+        painter->fillRect(rect, option->palette.base());
+        painter->fillRect(rect.left(), rect.bottom(), rect.width(), 1, option->palette.mid());
+        return;
+    }
     if (element == PE_Frame && widget && widget->property(panelProperty).toBool()) {
         drawPanel(option, painter);
         return;
@@ -252,8 +258,9 @@ void AppStyle::drawPrimitive(PrimitiveElement element, const QStyleOption *optio
             return;
         }
     }
-    // Fusion draws a separate focus frame over the custom tree text margins.
-    if (element == PE_FrameFocusRect && qobject_cast<const QTreeView *>(widget))
+    // Row selection already marks the current item. Avoid Fusion's extra cell frame.
+    if (element == PE_FrameFocusRect
+        && (qobject_cast<const QTreeView *>(widget) || qobject_cast<const QTableView *>(widget)))
         return;
     if (element == PE_PanelItemViewItem && option->state.testFlag(State_Selected)) {
         painter->fillRect(option->rect, option->palette.highlight());
@@ -326,12 +333,11 @@ void AppStyle::drawControl(ControlElement element, const QStyleOption *option, Q
     if (element == CE_TabBarTabLabel) {
         if (const auto *tab = qstyleoption_cast<const QStyleOptionTab *>(option)) {
             QStyleOptionTab label(*tab);
-            label.rect.adjust(0, 0, -kTabGap, 0);
-            if (tab->state.testFlag(State_Selected)) {
-                const QColor text = tab->palette.color(QPalette::Link);
-                label.palette.setColor(QPalette::WindowText, text);
-                label.palette.setColor(QPalette::ButtonText, text);
-            }
+            QColor text = tab->palette.color(QPalette::WindowText);
+            if (!tab->state.testFlag(State_Selected) && !tab->state.testFlag(State_MouseOver))
+                text = withAlpha(text, 175);
+            label.palette.setColor(QPalette::WindowText, text);
+            label.palette.setColor(QPalette::ButtonText, text);
             QProxyStyle::drawControl(element, &label, painter, widget);
             return;
         }
@@ -483,7 +489,7 @@ QSize AppStyle::sizeFromContents(ContentsType type, const QStyleOption *option,
     QSize size = QProxyStyle::sizeFromContents(type, option, contentsSize, widget);
     switch (type) {
     case CT_TabBarTab:
-        size.rwidth() += kTabGap + kTabPadding;
+        size.rwidth() += kTabPadding;
         size.setHeight(qMax(size.height(), kTabHeight));
         break;
     case CT_ToolButton:
@@ -857,22 +863,20 @@ void AppStyle::drawAccentButton(const QStyleOption *option, QPainter *painter, c
 }
 
 ///
-/// \brief Underlines the selected tab with the palette link colour.
+/// \brief Joins the selected tab to the table header using the same neutral background.
 /// \param option Tab style option.
 /// \param painter Painter to draw with.
 ///
 void AppStyle::drawTabShape(const QStyleOption *option, QPainter *painter) const
 {
     const QPalette &palette = option->palette;
-    const bool selected = option->state.testFlag(State_Selected);
-    const bool hover = option->state.testFlag(State_MouseOver);
-
-    const QRect rect = option->rect.adjusted(0, 0, -kTabGap, 0);
-    painter->fillRect(rect, palette.color(selected ? QPalette::Base :
-                                          hover ? QPalette::AlternateBase : QPalette::Window));
-    painter->fillRect(rect.right(), rect.top() + 4, 1, rect.height() - 8, palette.color(QPalette::Mid));
-    if (selected)
-        painter->fillRect(rect.left(), rect.bottom() - 2, rect.width(), 3, palette.color(QPalette::Link));
+    const auto &rect = option->rect;
+    if (option->state.testFlag(State_Selected)) {
+        painter->fillRect(rect, palette.window());
+        return;
+    }
+    painter->fillRect(rect, palette.base());
+    painter->fillRect(rect.left(), rect.bottom(), rect.width(), 1, palette.mid());
 }
 
 ///

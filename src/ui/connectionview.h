@@ -4,6 +4,7 @@
 #include "data/sessionfile.h"
 #include <QWidget>
 
+class LogActions;
 class QComboBox;
 class QLineEdit;
 class QTableWidget;
@@ -74,6 +75,8 @@ private:
     QTabWidget *_logs;
     QTableWidget *_traffic;
     QTableWidget *_events;
+    LogActions *_trafficActions;
+    LogActions *_eventActions;
     QLineEdit *_search;
     QComboBox *_types;
     QMap<quint16, QString> _configuredStations;

@@ -140,8 +140,8 @@ ConnectionView::ConnectionView()
     _logs->addTab(_events, "Events");
     _traffic->setObjectName("traffic");
     _events->setObjectName("events");
-    LogActions::install(_traffic, true);
-    LogActions::install(_events, false);
+    _trafficActions = new LogActions(_traffic, _logs, true);
+    _eventActions = new LogActions(_events, _logs, false);
     connect(_search, &QLineEdit::textChanged, this, &ConnectionView::filter);
     connect(_types, &QComboBox::currentIndexChanged, this, &ConnectionView::filter);
 
@@ -243,8 +243,10 @@ void ConnectionView::applySettings(const ConnectionSettings &settings)
     attach(_root, entry);
     const auto change = QString("Settings changed: %1 → %2").arg(previous, targetName(_ca));
     logEvent(change);
-    if (_traffic->rowCount())
+    if (_traffic->rowCount()) {
         appendLog(_traffic, {now(), {}, {}, {}, {}, change});
+        _trafficActions->recordLastRow();
+    }
 }
 
 SessionConnection ConnectionView::snapshot() const
@@ -529,6 +531,7 @@ void ConnectionView::setReady(bool active)
 void ConnectionView::logEvent(const QString &message)
 {
     appendLog(_events, {now(), message});
+    _eventActions->recordLastRow();
 }
 
 void ConnectionView::logFrame(const QByteArray &frame, bool incoming)
@@ -542,6 +545,7 @@ void ConnectionView::logFrame(const QByteArray &frame, bool incoming)
     const int row = _traffic->rowCount() - 1;
     _traffic->item(row, 0)->setData(Qt::UserRole, frame);
     _traffic->item(row, 1)->setData(Qt::UserRole, !incoming);
+    _trafficActions->recordLastRow();
     if (!decoded.type.isEmpty())
         _traffic->item(row, 5)->setToolTip(decoded.summary + "\n" + QString::fromLatin1(frame.toHex(' ')));
 }
