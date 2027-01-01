@@ -1,23 +1,13 @@
 #pragma once
 
 #include "connectionsettings.h"
+#include "controlcommand.h"
 #include <QtIec60870Core/qiectransportendpoint.h>
 #include <QtIec60870Core/qiectransaction.h>
 #include <functional>
 #include <QTimer>
 
 class QIecMasterApplication;
-
-struct ControlCommand
-{
-    enum class Type { Single, Double };
-    enum class Mode { Direct, SelectBeforeOperate };
-
-    quint32 ioa;
-    Type type;
-    bool on;
-    Mode mode;
-};
 
 class ConnectionController : public QObject
 {
@@ -59,6 +49,7 @@ private:
     QTimer _retry;
     bool _canStart = false;
     QIecMasterApplication *_master = nullptr;
+    bool _autoExecute = false;
     quint64 _pending = 0;
     QIecTransportEndpoint *_endpoint = nullptr;
 };

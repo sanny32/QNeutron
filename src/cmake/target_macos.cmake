@@ -1,18 +1,40 @@
-function(qneutron_configure_target_macos target)
+function(qneutron_configure_target_macos target_name)
+    set(MACOSX_BUNDLE_ICON_FILE "qneutron")
+    set(MACOSX_COMPOSER_ICON "${CMAKE_CURRENT_SOURCE_DIR}/res/macos/${MACOSX_BUNDLE_ICON_FILE}.icon")
+    set(MACOSX_ICON_OUTPUT_DIR "$<TARGET_BUNDLE_CONTENT_DIR:${target_name}>/Resources")
+
     find_program(ACTOOL_EXECUTABLE actool REQUIRED)
-    set(icon "${CMAKE_CURRENT_SOURCE_DIR}/res/macos/qneutron.icon")
-    set(output "${CMAKE_CURRENT_BINARY_DIR}/AppIcon")
-    set(resources "${output}/Assets.car" "${output}/qneutron.icns")
-    set(script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/compile_icon.cmake")
-    add_custom_command(OUTPUT ${resources}
-        COMMAND "${CMAKE_COMMAND}" "-DACTOOL=${ACTOOL_EXECUTABLE}" "-DICON=${icon}"
-            "-DPNG=${CMAKE_CURRENT_SOURCE_DIR}/res/QNeutron.png" "-DOUTPUT=${output}" -P "${script}"
-        DEPENDS "${script}" "${icon}/icon.json" "${icon}/Assets/qneutron-mac.png"
-                "${icon}/Assets/gradient.png" res/QNeutron.png
+
+    set_property(TARGET ${target_name} APPEND PROPERTY LINK_DEPENDS
+        "${MACOSX_COMPOSER_ICON}/icon.json"
+        "${MACOSX_COMPOSER_ICON}/Assets/gradient.png"
+        "${MACOSX_COMPOSER_ICON}/Assets/qneutron-mac.png"
+    )
+    add_custom_command(TARGET ${target_name} POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${MACOSX_ICON_OUTPUT_DIR}"
+        COMMAND "${ACTOOL_EXECUTABLE}"
+            "${MACOSX_COMPOSER_ICON}"
+            --app-icon "${MACOSX_BUNDLE_ICON_FILE}"
+            --compile "${MACOSX_ICON_OUTPUT_DIR}"
+            --output-partial-info-plist "${PROJECT_BINARY_DIR}/assetcatalog_generated_info.plist"
+            --minimum-deployment-target "11.0"
+            --platform macosx
+            --target-device mac
+            --include-all-app-icons
+            --enable-on-demand-resources NO
+            --development-region en
         COMMENT "Compiling macOS Icon Composer app icon"
-        VERBATIM)
-    set_source_files_properties(${resources} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
-    target_sources(${target} PRIVATE ${resources})
-    set_target_properties(${target} PROPERTIES
-        MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/qneutron.plist.in")
+        VERBATIM
+    )
+
+    configure_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/qneutron.plist.in"
+        "${PROJECT_BINARY_DIR}/Info.plist"
+        @ONLY
+    )
+
+    set_target_properties(${target_name} PROPERTIES
+        MACOSX_BUNDLE ON
+        MACOSX_BUNDLE_INFO_PLIST "${PROJECT_BINARY_DIR}/Info.plist"
+    )
 endfunction()

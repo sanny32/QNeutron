@@ -6,6 +6,8 @@ add_library(qneutron_core STATIC
     data/sessionfile.cpp
     formatters/reading.cpp
     formatters/reading.h
+    iec60870/controlcommand.h
+    iec60870/controlcommand.cpp
     iec60870/connectionsettings.h
     iec60870/connectionsettings.cpp
     iec60870/connectioncontroller.cpp

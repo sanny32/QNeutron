@@ -1,20 +1,14 @@
 #pragma once
 
-#include "iec60870/connectioncontroller.h"
+#include "iec60870/controlcommand.h"
 #include <QDialog>
-
-class QSpinBox;
-class QComboBox;
 
 class CommandDialog : public QDialog
 {
 public:
-    CommandDialog(const QString &target, quint32 ioa, bool doublePoint, QWidget *parent, int maxIoa = 0xffffff);
-    ControlCommand command() const;
+    CommandDialog(const QString &target, quint32 ioa, ControlCommand::Type type, QWidget *parent, int maxIoa = 0xffffff);
+    ControlCommand command() const { return _command; }
 
 private:
-    QSpinBox *_ioa;
-    QComboBox *_type;
-    QComboBox *_value;
-    QComboBox *_mode;
+    ControlCommand _command;
 };

@@ -2,6 +2,8 @@
 #include "iec60870/connectioncontroller.h"
 #include "dialogs/connectiondialog.h"
 #include <QClipboard>
+#include <QCheckBox>
+#include "dialogs/commanddialog.h"
 #include <QFileDialog>
 #include <QMessageBox>
 #include <QInputDialog>
@@ -33,6 +35,66 @@
 #include <QtIec104/qiec104server.h>
 #include <QtIec104/qiec104serversession.h>
 #include <QtIec60870Core/qiecslaveapplication.h>
+
+static bool testCommandDialog()
+{
+    using Type = ControlCommand::Type;
+    using Mode = ControlCommand::Mode;
+    if (ControlCommand::forPoint("M_ME_TF_1") != Type::Floating || ControlCommand::forPoint("M_ME_TE_1") != Type::Scaled
+        || ControlCommand::forPoint("M_ST_TB_1") != Type::Regulating || ControlCommand::forPoint("M_BO_NA_1") != Type::BitString
+        || ControlCommand::forPoint("M_ME_TD_1") != Type::Normalized || ControlCommand::forPoint("M_DP_TB_1") != Type::Double)
+        return false;
+    CommandDialog dialog("Test station", 123, Type::Regulating, nullptr);
+    dialog.show();
+    auto *type = dialog.findChild<QComboBox *>("commandType");
+    auto *choice = dialog.findChild<QComboBox *>("commandChoice");
+    auto *mode = dialog.findChild<QComboBox *>("commandMode");
+    auto *pulse = dialog.findChild<QComboBox *>("commandPulse");
+    auto *timed = dialog.findChild<QCheckBox *>("commandTimed");
+    auto *number = dialog.findChild<QLineEdit *>("commandValue");
+    auto *send = dialog.findChild<QPushButton *>("sendCommandButton");
+    if (type->count() != 7 || mode->count() != 4 || send->isEnabled() || !pulse->isVisible())
+        return false;
+    choice->setCurrentIndex(2);
+    pulse->setCurrentIndex(2);
+    timed->click();
+    if (!type->currentText().contains("C_RC_TA_1") || choice->currentText() != "Higher" || !send->isEnabled())
+        return false;
+    QTimer::singleShot(0, [] {
+        auto *confirm = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        if (!confirm || !confirm->text().contains("Long pulse") || !confirm->text().contains("Higher")
+            || confirm->defaultButton() != confirm->button(QMessageBox::Cancel))
+            qFatal("Missing command confirmation");
+        confirm->reject();
+    });
+    send->click();
+    if (!dialog.isVisible())
+        return false;
+    type->setCurrentIndex(int(Type::Normalized));
+    number->setText("1");
+    if (send->isEnabled() || pulse->isVisible() || !number->isVisible())
+        return false;
+    number->setText("-0,5");
+    if (!send->isEnabled())
+        return false;
+    type->setCurrentIndex(int(Type::BitString));
+    number->setText("0x100000000");
+    if (send->isEnabled() || mode->isEnabled() || mode->currentData().toInt() != int(Mode::Direct))
+        return false;
+    number->setText("0xFFFFFFFF");
+    if (!send->isEnabled())
+        return false;
+    QTimer::singleShot(0, [] {
+        auto *confirm = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        if (!confirm || !confirm->text().contains("0xffffffff") || !confirm->text().contains("C_BO_TA_1"))
+            qFatal("Incorrect bit string confirmation");
+        confirm->button(QMessageBox::Yes)->click();
+    });
+    send->click();
+    const auto cmd = dialog.command();
+    return dialog.result() == QDialog::Accepted && cmd.timed && cmd.ioa == 123 && cmd.value == 0xffffffffu
+        && cmd.type == Type::BitString && cmd.mode == Mode::Direct && cmd.pulse == 0;
+}
 
 int main(int argc, char **argv)
 {
@@ -243,6 +305,8 @@ int main(int argc, char **argv)
             if (!valid)
                 return 26;
         }
+        if (!testCommandDialog())
+            return 55;
         table->item(1, 1)->setText("Interlock active");
         const auto actions = button->menu()->actions();
         for (int i : {2, 1, 0}) {

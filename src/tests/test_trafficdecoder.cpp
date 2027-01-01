@@ -1,4 +1,6 @@
 #include "iec60870/trafficdecoder.h"
+#include "iec60870/controlcommand.h"
+#include <QtIec60870Core/qiecasducodec.h>
 
 int main()
 {
@@ -36,5 +38,44 @@ int main()
     const auto counters = TrafficDecoder::decode(QByteArray::fromHex("680a0a685390016501062a0000057f16"), settings);
     if (counters.ca != "42" || !counters.summary.contains("RQT=5, FRZ=0"))
         return 8;
+    const QList<ControlCommand> commands{
+        {513, ControlCommand::Type::Single, 1, ControlCommand::Mode::Direct, 1},
+        {513, ControlCommand::Type::Double, 0, ControlCommand::Mode::Direct, 2},
+        {513, ControlCommand::Type::Regulating, 0, ControlCommand::Mode::Direct, 3},
+        {513, ControlCommand::Type::Normalized, -0.5},
+        {513, ControlCommand::Type::Scaled, -123},
+        {513, ControlCommand::Type::Floating, 1.25},
+        {513, ControlCommand::Type::BitString, 0x80000001u, ControlCommand::Mode::Direct}
+    };
+    for (auto cmd : commands) {
+        for (bool timed : {false, true}) {
+            cmd.timed = timed;
+            QIecAsdu a;
+            a.typeId = cmd.typeId();
+            a.commonAddress = 42;
+            a.cause.code = QIecCause::Activation;
+            const auto obj = cmd.object();
+            if (!obj)
+                return 9;
+            a.objects.append(*obj);
+            const auto bytes = QIecAsduCodec().encode(a, settings.line.application);
+            if (!bytes)
+                return 10;
+            QByteArray body = QByteArray::fromHex("530100") + *bytes;
+            quint8 checksum = 0;
+            for (auto byte : body)
+                checksum += quint8(byte);
+            QByteArray frame = QByteArray::fromHex("68000068");
+            frame[1] = frame[2] = char(body.size());
+            frame.append(body).append(char(checksum)).append(char(0x16));
+            const auto decoded = TrafficDecoder::decode(frame, settings);
+            if (decoded.type != QIec::toString(cmd.typeId()) || decoded.ca != "42"
+                || !decoded.summary.contains("IOA=513, Execute, value="))
+                return 11;
+        }
+    }
+    const auto cancel = TrafficDecoder::decode(QByteArray::fromHex("680a0a685301002d01082a0102813816"), settings);
+    if (!cancel.summary.contains("Cancel selection, value=On"))
+        return 12;
     return 0;
 }

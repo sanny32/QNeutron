@@ -544,11 +544,12 @@ void ConnectionView::sendCommand()
     const int row = _points->currentRow();
     const bool selected = row >= 0 && !_points->isRowHidden(row) && _points->item(row, PointTable::IOA)->isSelected();
     const auto ioa = selected ? _points->item(row, PointTable::IOA)->text().toUInt() : 0;
-    const bool doublePoint = selected && _points->item(row, PointTable::Type)->text().startsWith("M_DP_");
-    CommandDialog dialog(targetName(ca), ioa, doublePoint, this, _settings.maxIoa());
+    const auto type = selected ? ControlCommand::forPoint(_points->item(row, PointTable::Type)->text())
+                               : ControlCommand::Type::Single;
+    CommandDialog dialog(targetName(ca), ioa, type, this, _settings.maxIoa());
     connect(&_connection, &ConnectionController::readyChanged, &dialog, &QDialog::reject);
     if (dialog.exec() == QDialog::Accepted && !_connection.sendCommand(ca, dialog.command()))
-        logEvent("Command rejected locally");
+        emit message("Command rejected locally");
 }
 
 void ConnectionView::updateIcon()

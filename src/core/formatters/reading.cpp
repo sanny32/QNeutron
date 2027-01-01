@@ -49,15 +49,31 @@ QString commandDetail(const QIecInformationObject &object, CommandContext contex
 {
     if (std::holds_alternative<QIecClockSynchronizationCommand>(object.payload))
         return "Clock sync " + timeTag(object);
-    auto describe = [context](bool select, bool on) {
-        const auto label = context == CommandContext::Operation
-            ? (select ? "Select before operate" : "Direct execute")
-            : (select ? "Select" : "Execute");
-        return QString("%1, value=%2").arg(label, on ? "On" : "Off");
+    auto describe = [context](bool select, const QString &value, quint8 pulse = 0) {
+        if (context == CommandContext::Value)
+            return value;
+        const auto label = context == CommandContext::Cancel ? "Cancel selection"
+            : select ? (context == CommandContext::SelectBeforeOperate ? "Select before operate" : "Select")
+                     : "Execute";
+        auto text = QString("%1, value=%2").arg(label, value);
+        if (pulse)
+            text += QString(", QU=%1").arg(pulse);
+        return text;
     };
-    if (auto sc = std::get_if<QIecSingleCommand>(&object.payload))
-        return describe(sc->select, sc->value);
-    if (auto dc = std::get_if<QIecDoubleCommand>(&object.payload))
-        return describe(dc->select, dc->value == QIecDoubleCommandState::On);
+    const auto &p = object.payload;
+    if (auto sc = std::get_if<QIecSingleCommand>(&p))
+        return describe(sc->select, sc->value ? "On" : "Off", sc->qualifier);
+    if (auto dc = std::get_if<QIecDoubleCommand>(&p))
+        return describe(dc->select, dc->value == QIecDoubleCommandState::On ? "On" : "Off", dc->qualifier);
+    if (auto rc = std::get_if<QIecRegulatingCommand>(&p))
+        return describe(rc->select, rc->direction == QIecRegulatingCommand::Direction::Higher ? "Higher" : "Lower", rc->qualifier);
+    if (auto n = std::get_if<QIecNormalizedSetpoint>(&p))
+        return describe(n->select, QString::number(n->rawValue / 32768.0, 'g', 16));
+    if (auto s = std::get_if<QIecScaledSetpoint>(&p))
+        return describe(s->select, QString::number(s->value));
+    if (auto f = std::get_if<QIecFloatSetpoint>(&p))
+        return describe(f->select, QString::number(f->value, 'g', 9));
+    if (auto bits = std::get_if<QIecBitStringCommand>(&p))
+        return describe(false, QString("0x%1").arg(bits->value, 8, 16, QChar('0')));
     return {};
 }

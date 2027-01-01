@@ -12,5 +12,5 @@ struct Reading
 Reading reading(const QIecInformationObject &object);
 QString timeTag(const QIecInformationObject &object);
 
-enum class CommandContext { Frame, Operation };
+enum class CommandContext { Frame, SelectBeforeOperate, Cancel, Value };
 QString commandDetail(const QIecInformationObject &object, CommandContext context);

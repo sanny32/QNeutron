@@ -1,60 +1,162 @@
-#include "dialogs/dialoglayout.h"
 #include "commanddialog.h"
+#include "dialogs/dialoglayout.h"
 #include "style/appstyle.h"
+#include "formatters/reading.h"
 #include <QtWidgets>
 
-CommandDialog::CommandDialog(const QString &target, quint32 ioa, bool doublePoint, QWidget *parent, int maxIoa)
+namespace {
+using Type = ControlCommand::Type;
+using Mode = ControlCommand::Mode;
+
+QString commandName(Type type, bool timed)
+{
+    static const QStringList names{"Single command", "Double command", "Regulating command",
+                                   "Normalized setpoint", "Scaled setpoint", "Floating-point setpoint", "Bit string"};
+    ControlCommand cmd;
+    cmd.type = type;
+    cmd.timed = timed;
+    return names.at(int(type)) + " (" + QIec::toString(cmd.typeId()) + ")";
+}
+
+}
+
+CommandDialog::CommandDialog(const QString &target, quint32 ioa, Type initial, QWidget *parent, int maxIoa)
     : QDialog(parent)
 {
     setWindowTitle("Send command");
+    setMinimumWidth(420);
     auto *form = new QFormLayout;
     auto *station = new QLabel(target);
     station->setTextFormat(Qt::PlainText);
     form->addRow("Station", station);
-    _ioa = new QSpinBox;
-    _ioa->setRange(0, maxIoa);
-    _ioa->setSpecialValueText("Enter address");
-    _ioa->setValue(ioa);
-    form->addRow("Command IOA", _ioa);
-    _type = new QComboBox;
-    _type->addItems({"Single command (C_SC_NA_1)", "Double command (C_DC_NA_1)"});
-    _type->setCurrentIndex(doublePoint ? 1 : 0);
-    form->addRow("Type", _type);
-    _value = new QComboBox;
-    _value->addItems({"Choose value", "Off", "On"});
-    form->addRow("Value", _value);
-    _mode = new QComboBox;
-    _mode->addItems({"Select before operate", "Direct execute"});
-    form->addRow("Mode", _mode);
+    auto *address = new QSpinBox;
+    address->setObjectName("commandIoa");
+    address->setRange(0, maxIoa);
+    address->setSpecialValueText("Enter address");
+    address->setValue(ioa);
+    form->addRow("Command IOA", address);
+    auto *type = new QComboBox;
+    type->setObjectName("commandType");
+    for (int i = 0; i <= int(Type::BitString); ++i)
+        type->addItem(commandName(Type(i), false));
+    type->setCurrentIndex(int(initial));
+    form->addRow("Type", type);
+    auto *choice = new QComboBox;
+    choice->setObjectName("commandChoice");
+    form->addRow("Value", choice);
+    auto *number = new QLineEdit;
+    number->setObjectName("commandValue");
+    form->addRow("Value", number);
+    auto *pulse = new QComboBox;
+    pulse->setObjectName("commandPulse");
+    pulse->addItems({"Default", "Short pulse", "Long pulse", "Persistent output"});
+    form->addRow("Output", pulse);
+    auto *mode = new QComboBox;
+    mode->setObjectName("commandMode");
+    mode->addItem("Select before operate", int(Mode::SelectBeforeOperate));
+    mode->addItem("Select only", int(Mode::Select));
+    mode->addItem("Execute", int(Mode::Direct));
+    mode->addItem("Cancel selection", int(Mode::Cancel));
+    form->addRow("Mode", mode);
+    auto *timed = new QCheckBox("Time tag (CP56Time2a, UTC)");
+    timed->setObjectName("commandTimed");
+    form->addRow(timed);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
     auto *send = buttons->addButton("Send", QDialogButtonBox::AcceptRole);
+    send->setObjectName("sendCommandButton");
     send->setProperty(AppStyle::accentProperty, "primary");
-    send->setEnabled(false);
     DialogLayout::setup(this, form, buttons);
-    auto validate = [this, send] {
-        send->setEnabled(_ioa->value() > 0 && _value->currentIndex() > 0);
+
+    auto candidate = [=]() -> std::optional<ControlCommand> {
+        ControlCommand cmd;
+        cmd.ioa = address->value();
+        cmd.type = Type(type->currentIndex());
+        cmd.mode = Mode(mode->currentData().toInt());
+        cmd.timed = timed->isChecked();
+        if (ControlCommand::hasPulse(cmd.type)) {
+            if (choice->currentIndex() <= 0)
+                return {};
+            cmd.value = choice->currentIndex() - 1;
+            cmd.pulse = pulse->currentIndex();
+        } else {
+            bool ok;
+            auto text = number->text().trimmed();
+            if (cmd.type == Type::BitString)
+                cmd.value = text.toUInt(&ok, text.startsWith("0x", Qt::CaseInsensitive) ? 16 : 10);
+            else
+                cmd.value = text.replace(',', '.').toDouble(&ok);
+            if (!ok)
+                return {};
+        }
+        return cmd;
     };
-    connect(_ioa, &QSpinBox::valueChanged, this, validate);
-    connect(_value, &QComboBox::currentIndexChanged, this, validate);
+    auto validate = [=] {
+        const auto cmd = candidate();
+        send->setEnabled(cmd && cmd->object());
+    };
+    auto updateType = [=] {
+        const auto current = Type(type->currentIndex());
+        const bool discrete = ControlCommand::hasPulse(current);
+        form->setRowVisible(choice, discrete);
+        form->setRowVisible(pulse, discrete);
+        form->setRowVisible(number, !discrete);
+        choice->clear();
+        choice->addItem("Choose value");
+        if (current == Type::Regulating)
+            choice->addItems({"Lower", "Higher"});
+        else
+            choice->addItems({"Off", "On"});
+        pulse->setCurrentIndex(0);
+        number->clear();
+        switch (current) {
+        case Type::Normalized: number->setPlaceholderText("-1 … 0.999969482421875"); break;
+        case Type::Scaled: number->setPlaceholderText("-32768 … 32767"); break;
+        case Type::Floating: number->setPlaceholderText("32-bit floating point"); break;
+        case Type::BitString: number->setPlaceholderText("0 … 4294967295 or 0xFFFFFFFF"); break;
+        default: break;
+        }
+        const bool bits = current == Type::BitString;
+        mode->setCurrentIndex(mode->findData(int(bits ? Mode::Direct : Mode::SelectBeforeOperate)));
+        mode->setEnabled(!bits);
+        validate();
+        form->activate();
+        layout()->invalidate();
+        adjustSize();
+    };
+    connect(type, &QComboBox::currentIndexChanged, this, updateType);
+    connect(timed, &QCheckBox::toggled, this, [type](bool checked) {
+        for (int i = 0; i < type->count(); ++i)
+            type->setItemText(i, commandName(Type(i), checked));
+    });
+    connect(address, &QSpinBox::valueChanged, this, validate);
+    connect(choice, &QComboBox::currentIndexChanged, this, validate);
+    connect(number, &QLineEdit::textChanged, this, validate);
+    connect(mode, &QComboBox::currentIndexChanged, this, validate);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    connect(buttons, &QDialogButtonBox::accepted, this, [this, target] {
-        const auto text = QString("Send %1 to %2?\n\nCommand IOA: %3\nValue: %4\nMode: %5")
-            .arg(_type->currentText(), target, _ioa->cleanText(), _value->currentText(), _mode->currentText());
+    connect(buttons, &QDialogButtonBox::accepted, this, [=] {
+        const auto cmd = candidate();
+        if (!cmd)
+            return;
+        const auto obj = cmd->object();
+        if (!obj)
+            return;
+        auto text = QString("Send %1 to %2?\n\nCommand IOA: %3\nValue: %4\nMode: %5")
+            .arg(type->currentText(), target, address->cleanText(), commandDetail(*obj, CommandContext::Value),
+                 mode->currentText());
+        if (ControlCommand::hasPulse(cmd->type))
+            text += "\nOutput: " + pulse->currentText();
+        if (cmd->timed)
+            text += "\nTime tag: UTC at send time";
         QMessageBox confirm(QMessageBox::Question, "Confirm command", text,
                             QMessageBox::Yes | QMessageBox::Cancel, this);
         confirm.setTextFormat(Qt::PlainText);
         confirm.setDefaultButton(QMessageBox::Cancel);
         connect(this, &QDialog::rejected, &confirm, &QMessageBox::reject);
-        if (confirm.exec() == QMessageBox::Yes)
+        if (confirm.exec() == QMessageBox::Yes) {
+            _command = *cmd;
             accept();
+        }
     });
-}
-
-ControlCommand CommandDialog::command() const
-{
-    return {quint32(_ioa->value()),
-            _type->currentIndex() == 0 ? ControlCommand::Type::Single : ControlCommand::Type::Double,
-            _value->currentIndex() == 2,
-            _mode->currentIndex() == 0 ? ControlCommand::Mode::SelectBeforeOperate : ControlCommand::Mode::Direct};
+    updateType();
 }

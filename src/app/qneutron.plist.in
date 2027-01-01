@@ -5,9 +5,9 @@
     <key>CFBundleExecutable</key>
     <string>@PROJECT_NAME@</string>
     <key>CFBundleIconFile</key>
-    <string>qneutron</string>
+    <string>@MACOSX_BUNDLE_ICON_FILE@</string>
     <key>CFBundleIconName</key>
-    <string>qneutron</string>
+    <string>@MACOSX_BUNDLE_ICON_FILE@</string>
     <key>CFBundleIdentifier</key>
     <string>io.github.sanny32.qneutron</string>
     <key>CFBundleInfoDictionaryVersion</key>

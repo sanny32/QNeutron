@@ -22,14 +22,16 @@ ConnectionController::~ConnectionController()
 }
 
 namespace {
-QString describe(const QIecAsdu &a)
+QString describe(const QIecAsdu &a, bool autoExecute)
 {
     auto text = QString("%1 · CA %2").arg(QIec::toString(a.type())).arg(a.commonAddress);
     if (!a.objects.isEmpty()) {
         const auto &object = a.objects.first();
         if (object.address)
             text += QString(" · IOA %1").arg(object.address);
-        if (const auto detail = commandDetail(object, CommandContext::Operation); !detail.isEmpty())
+        const auto context = a.cause.code == QIecCause::Deactivation ? CommandContext::Cancel
+            : autoExecute ? CommandContext::SelectBeforeOperate : CommandContext::Frame;
+        if (const auto detail = commandDetail(object, context); !detail.isEmpty())
             text += " · " + detail;
     }
     return text;
@@ -69,14 +71,14 @@ void ConnectionController::setReady(bool active)
         auto *manager = _master->transactions();
         connect(manager, &QIecTransactionManager::confirmed, this, [this](QIecTransaction::Handle tx) {
             if (tx->state() == QIecTransaction::State::Selected)
-                emit operationEvent(describe(tx->request()) + " · Selection confirmed");
+                emit operationEvent(describe(tx->request(), _autoExecute) + " · Selection confirmed");
             else if (tx->state() == QIecTransaction::State::AwaitingTermination)
-                emit operationEvent(describe(tx->request()) + " · Activation confirmed");
+                emit operationEvent(describe(tx->request(), _autoExecute) + " · Activation confirmed");
         });
         connect(manager, &QIecTransactionManager::finished, this, [this](QIecTransaction::Handle tx) {
             _pending = 0;
+            auto text = describe(tx->request(), std::exchange(_autoExecute, false)) + " · " + resultText(tx->state());
             emit busyChanged(false);
-            auto text = describe(tx->request()) + " · " + resultText(tx->state());
             if (tx->request().type() == QIecTypeId::C_IC_NA_1 || tx->request().type() == QIecTypeId::C_CI_NA_1)
                 text += QString(" · %1 objects").arg(tx->objectCount());
             emit operationEvent(text);
@@ -99,7 +101,7 @@ bool ConnectionController::submit(quint16 address,
     if (!tx->isFinished() && master == _master) {
         _pending = tx->id();
         emit busyChanged(true);
-        emit operationEvent(describe(tx->request()) + " · Sent");
+        emit operationEvent(describe(tx->request(), _autoExecute) + " · Sent");
     }
     return true;
 }
@@ -145,22 +147,26 @@ bool ConnectionController::synchronizeClock(quint16 address, const QDateTime &ti
 
 bool ConnectionController::sendCommand(quint16 address, const ControlCommand &command)
 {
-    if (!command.ioa || command.ioa > quint32(_settings.maxIoa()))
+    if (!_master || busy() || !address || address > _settings.maxCa() || command.ioa > quint32(_settings.maxIoa()))
+        return false;
+    const auto object = command.object();
+    if (!object)
         return false;
     QIecAsdu request;
     request.commonAddress = address;
     request.cause.originatorAddress = _settings.originator;
-    if (command.type == ControlCommand::Type::Single) {
-        request.typeId = QIecTypeId::C_SC_NA_1;
-        request.objects.append({command.ioa, QIecSingleCommand{command.on}, {}});
-    } else {
-        request.typeId = QIecTypeId::C_DC_NA_1;
-        const auto state = command.on ? QIecDoubleCommandState::On : QIecDoubleCommandState::Off;
-        request.objects.append({command.ioa, QIecDoubleCommand{state}, {}});
-    }
-    return submit(address, [&](auto &master) {
-        return command.mode == ControlCommand::Mode::SelectBeforeOperate
-            ? master.selectAndExecute(request, _settings.timeoutMs) : master.execute(request, _settings.timeoutMs);
+    request.typeId = command.typeId();
+    request.objects.append(*object);
+    using Mode = ControlCommand::Mode;
+    _autoExecute = command.mode == Mode::SelectBeforeOperate;
+    return submit(address, [&](auto &master) -> QIecTransaction::Handle {
+        switch (command.mode) {
+        case Mode::SelectBeforeOperate: return master.selectAndExecute(request, _settings.timeoutMs);
+        case Mode::Direct: return master.execute(request, _settings.timeoutMs);
+        case Mode::Select: return master.select(request, _settings.timeoutMs);
+        case Mode::Cancel: return master.cancelSelection(request, _settings.timeoutMs);
+        }
+        return {};
     });
 }
 

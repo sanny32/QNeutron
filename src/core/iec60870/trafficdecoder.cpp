@@ -27,13 +27,15 @@ TrafficDecoder::Frame TrafficDecoder::decode(const QByteArray &frame, const Conn
             if (a->cause.test) summary += " (test)";
             if (!a->objects.isEmpty()) {
                 const auto &first = a->objects.first();
+                const auto context = a->cause.code == QIecCause::Deactivation || a->cause.code == QIecCause::DeactivationConfirmation
+                    ? CommandContext::Cancel : CommandContext::Frame;
                 QString detail = QString("IOA=%1").arg(first.address);
                 if (auto gi = std::get_if<QIecInterrogationCommand>(&first.payload))
                     detail = gi->qualifier == 20 ? QStringLiteral("General interrogation (QOI=20)")
                         : QString("Group %1 (QOI=%2)").arg(gi->qualifier - 20).arg(gi->qualifier);
                 else if (auto ci = std::get_if<QIecCounterInterrogationCommand>(&first.payload))
                     detail = QString("Counter interrogation (RQT=%1, FRZ=%2)").arg(ci->request).arg(int(ci->freeze));
-                else if (const auto command = commandDetail(first, CommandContext::Frame); !command.isEmpty())
+                else if (const auto command = commandDetail(first, context); !command.isEmpty())
                     detail += ", " + command;
                 else if (const auto point = reading(first); !point.value.isEmpty())
                     detail += ", value=" + point.value;
