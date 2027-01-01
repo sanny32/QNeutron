@@ -16,6 +16,8 @@ struct PointDefinition
     static constexpr int AutoDecimals = -1;
     static constexpr int MaxDecimals = 10;
     int decimals = AutoDecimals;
+    QString offText;
+    QString onText;
 
     static QStringList types();
     bool valid() const;

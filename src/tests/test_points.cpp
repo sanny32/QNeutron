@@ -100,10 +100,11 @@ bool csvTest(const QString &path)
 {
     PointCsv::Points source, loaded;
     source.insert(12, {"Ток, \"Ввод\"\nЛиния", "M_ME_NC_1", "А", 0.125, -2, 3});
-    source.insert(13, {"", "", "", 1, 0});
+    source.insert(13, {"", "M_SP_NA_1", "", 1, 0, -1, "Стоп, ожидание", "Работа"});
     QString error;
     if (!PointCsv::write(path, source, error) || !PointCsv::read(path, 255, loaded, error)
         || loaded.size() != 2 || loaded[12].name != source[12].name || loaded[12].scale != 0.125
+        || loaded[13].offText != source[13].offText || loaded[13].onText != source[13].onText
         || loaded[12].decimals != 3 || loaded[13].decimals != PointDefinition::AutoDecimals
         || loaded[12].unit != "А" || loaded[12].offset != -2 || loaded[12].type != "M_ME_NC_1")
         return false;
@@ -146,10 +147,22 @@ int main(int argc, char **argv)
         dialog->findChild<QLineEdit *>("pointName")->setText("Pressure");
         auto *type = dialog->findChild<QComboBox *>("pointType");
         auto *decimals = dialog->findChild<QSpinBox *>("pointDecimals");
-        type->setCurrentText("M_SP_NA_1");
-        if (decimals->isEnabled())
-            qFatal("Digital point precision enabled");
+        const int fullHeight = dialog->height();
+        for (auto id : {"M_SP_NA_1", "M_DP_NA_1"}) {
+            type->setCurrentText(id);
+            if (!dialog->findChild<QLineEdit *>("pointOnText")->isVisible()
+                || !dialog->findChild<QLineEdit *>("pointOffText")->isVisible())
+                qFatal("Missing discrete state labels");
+            if (dialog->height() >= fullHeight)
+                qFatal("Digital point dialog did not shrink");
+            for (auto field : {"pointUnit", "pointScale", "pointOffset", "pointDecimals"})
+                if (dialog->findChild<QWidget *>(field)->isVisible())
+                    qFatal("Digital point shows %s", field);
+        }
         type->setCurrentText("M_ME_NC_1");
+        if (dialog->findChild<QLineEdit *>("pointOnText")->isVisible()
+            || !decimals->isVisible() || dialog->height() != fullHeight)
+            qFatal("Analog point dialog did not restore its size");
         if (!decimals->isEnabled() || decimals->value() != PointDefinition::AutoDecimals)
             qFatal("Expected automatic analog precision");
         dialog->findChild<QLineEdit *>("pointScale")->setText("2.5");
@@ -317,6 +330,27 @@ int main(int argc, char **argv)
         || !cell(2, PointTable::LastChange).isEmpty() || cell(2, 4) != "No data")
         return 23;
 
+    table->selectRow(table->findItems("On", Qt::MatchExactly).first()->row());
+    QTimer::singleShot(0, [] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        auto *type = dialog->findChild<QComboBox *>("pointType");
+        type->setCurrentIndex(0);
+        if (dialog->findChild<QLineEdit *>("pointUnit")->isVisible())
+            qFatal("Automatic type must use the received digital type");
+        dialog->findChild<QLineEdit *>("pointOffText")->setText("Открыт");
+        dialog->findChild<QLineEdit *>("pointOnText")->setText("Закрыт");
+        dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+    });
+    action("editPoint")->trigger();
+    auto *client = view->findChild<ConnectionController *>();
+    if (table->findItems("Закрыт", Qt::MatchExactly).size() != 1)
+        return 35;
+    digital.objects.clear();
+    digital.objects.append({2, QIecSinglePoint{false, {}}, {}});
+    client->asduReceived(digital);
+    if (table->findItems("Открыт", Qt::MatchExactly).size() != 1)
+        return 36;
+
     // A configured analog point without data, a discovered analog point and a digital point.
     receive(view, 1, 150, 1.25f);
     table->selectAll();
@@ -335,7 +369,7 @@ int main(int argc, char **argv)
     };
     if (edits != 1 || points.value({1, 101}).decimals != 3 || points.value({1, 150}).decimals != 3
         || points.value({1, 2}).decimals != PointDefinition::AutoDecimals || points.contains({2, 200})
-        || value(150) != "1.250" || value(2) != "On")
+        || value(150) != "1.250" || value(2) != "Открыт")
         return 28;
     receive(view, 1, 101, 4);
     if (value(101) != "7.000 bar" || !window.saveSession(path))
@@ -360,11 +394,25 @@ int main(int argc, char **argv)
             qFatal("Cannot apply common settings");
         ok->click();
     });
-    if (edits != 3 || value(101) != "7 kPa" || value(150) != "2.875 kPa" || value(2) != "On")
+    if (edits != 3 || value(101) != "7 kPa" || value(150) != "2.875 kPa" || value(2) != "Открыт")
         return 34;
     SessionFile::Connections saved;
     if (!SessionFile::read(path, saved, error) || saved.size() != 1)
         return 32;
+    const auto binary = saved.first().points.value({1, 2});
+    if (binary.onText != "Закрыт" || binary.offText != "Открыт")
+        return 37;
+    digital.typeId = QIecTypeId::M_DP_NA_1;
+    auto checkDouble = [&](QIecDoubleState state, QString expected) {
+        digital.objects.clear();
+        digital.objects.append({2, QIecDoublePoint{state, {}}, {}});
+        client->asduReceived(digital);
+        return value(2) == expected;
+    };
+    if (!checkDouble(QIecDoubleState::Off, "Открыт") || !checkDouble(QIecDoubleState::On, "Закрыт")
+        || !checkDouble(QIecDoubleState::Intermediate, "Intermediate")
+        || !checkDouble(QIecDoubleState::Indeterminate, "Indeterminate"))
+        return 38;
     if (saved.first().points.value({1, 150}).decimals != 3)
         return 33;
     return 0;

@@ -54,7 +54,8 @@ QJsonObject encode(const SessionConnection &connection)
         points.append(QJsonObject{{"ca", address.first}, {"ioa", int(address.second)}, {"name", point.name},
                                   {"type", point.type}, {"unit", point.unit},
                                   {"scale", point.scale}, {"offset", point.offset},
-                                  {"decimals", point.decimals}});
+                                  {"decimals", point.decimals},
+                                  {"offText", point.offText}, {"onText", point.onText}});
     }
     entry["points"] = points;
     if (!connection.removedPoints.isEmpty()) {
@@ -158,11 +159,15 @@ bool decode(const QJsonObject &entry, SessionConnection &connection)
             }
             if (!point["name"].isString() || (point.contains("type") && !point["type"].isString())
                 || (point.contains("unit") && !point["unit"].isString())
+                || (point.contains("offText") && !point["offText"].isString())
+                || (point.contains("onText") && !point["onText"].isString())
                 || (point.contains("scale") && !point["scale"].isDouble())
                 || (point.contains("offset") && !point["offset"].isDouble()))
                 return false;
             PointDefinition definition{point["name"].toString(), point["type"].toString(), point["unit"].toString(),
                                        point["scale"].toDouble(1), point["offset"].toDouble()};
+            definition.offText = point["offText"].toString();
+            definition.onText = point["onText"].toString();
             if (point.contains("decimals"))
                 definition.decimals = point["decimals"].toInt(PointDefinition::MaxDecimals + 1);
             if (!definition.valid())

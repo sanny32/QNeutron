@@ -127,7 +127,12 @@ void PointTable::display(State &state)
     item(row, Type)->setText(state.wireType.isEmpty() ? def.type : state.wireType);
     QString text = state.reading.value;
     QVariant numeric;
-    if (state.reading.analog) {
+    if (state.reading.discrete) {
+        if (*state.reading.discrete == QIecDoubleState::Off && !def.offText.isEmpty())
+            text = def.offText;
+        else if (*state.reading.discrete == QIecDoubleState::On && !def.onText.isEmpty())
+            text = def.onText;
+    } else if (state.reading.analog) {
         const double value = *state.reading.analog * def.scale + def.offset;
         if (std::isfinite(value))
             numeric = value;
@@ -139,7 +144,7 @@ void PointTable::display(State &state)
         if (ok && std::isfinite(value))
             numeric = value;
     }
-    if (!text.isEmpty() && !def.unit.isEmpty())
+    if (!state.reading.discrete && !text.isEmpty() && !def.unit.isEmpty())
         text += " " + def.unit;
     item(row, Value)->setData(Qt::UserRole, numeric);
     item(row, Value)->setText(text);
@@ -556,6 +561,14 @@ void PointTable::editPoint(bool create)
     if (!original.type.isEmpty())
         type->setCurrentText(original.type);
     form->addRow("Type", type);
+    auto *offText = new QLineEdit(original.offText);
+    offText->setObjectName("pointOffText");
+    offText->setPlaceholderText("Off");
+    form->addRow("Off text", offText);
+    auto *onText = new QLineEdit(original.onText);
+    onText->setObjectName("pointOnText");
+    onText->setPlaceholderText("On");
+    form->addRow("On text", onText);
     auto *unit = new QLineEdit(original.unit);
     unit->setObjectName("pointUnit");
     form->addRow("Unit", unit);
@@ -574,13 +587,6 @@ void PointTable::editPoint(bool create)
     decimals->setValue(original.decimals);
     form->addRow("Decimal places", decimals);
     const auto wireType = _states.value(old).wireType;
-    auto updateDecimals = [type, decimals, wireType] {
-        const auto effectiveType = type->currentIndex() ? type->currentText() : wireType;
-        decimals->setEnabled(effectiveType.isEmpty() || effectiveType.startsWith("M_ME_"));
-    };
-    connect(type, &QComboBox::currentIndexChanged, &dialog, updateDecimals);
-    updateDecimals();
-    form->addRow(new QLabel("Analog value = received value × scale + offset"));
     auto *warning = new QLabel;
     form->addRow(warning);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
@@ -588,9 +594,14 @@ void PointTable::editPoint(bool create)
     DialogLayout::setup(&dialog, form, buttons);
     PointDefinition definition;
     auto validate = [=, &definition] {
-        bool validScale, validOffset;
-        definition.scale = scale->text().trimmed().replace(',', '.').toDouble(&validScale);
-        definition.offset = offset->text().trimmed().replace(',', '.').toDouble(&validOffset);
+        bool validScale = true, validOffset = true;
+        if (!scale->isHidden()) {
+            definition.scale = scale->text().trimmed().replace(',', '.').toDouble(&validScale);
+            definition.offset = offset->text().trimmed().replace(',', '.').toDouble(&validOffset);
+        } else {
+            definition.scale = original.scale;
+            definition.offset = original.offset;
+        }
         const PointAddress key{ca, ioa->value()};
         QString error;
         if (key != old && _states.contains(key))
@@ -601,21 +612,40 @@ void PointTable::editPoint(bool create)
         warning->setVisible(!error.isEmpty());
         buttons->button(QDialogButtonBox::Ok)->setEnabled(error.isEmpty());
     };
+    auto updateFields = [=, &dialog] {
+        const auto effectiveType = type->currentIndex() ? type->currentText() : wireType;
+        const bool binary = effectiveType.startsWith("M_SP_") || effectiveType.startsWith("M_DP_");
+        const bool discrete = binary || effectiveType.startsWith("M_PS_");
+        form->setRowVisible(offText, binary);
+        form->setRowVisible(onText, binary);
+        form->setRowVisible(unit, !discrete);
+        form->setRowVisible(scale, !discrete);
+        form->setRowVisible(offset, !discrete);
+        form->setRowVisible(decimals, !discrete);
+        decimals->setEnabled(effectiveType.isEmpty() || effectiveType.startsWith("M_ME_"));
+        validate();
+        form->activate();
+        dialog.layout()->invalidate();
+        dialog.adjustSize();
+    };
+    connect(type, &QComboBox::currentIndexChanged, &dialog, updateFields);
     connect(ioa, &QSpinBox::valueChanged, &dialog, validate);
     connect(scale, &QLineEdit::textChanged, &dialog, validate);
     connect(offset, &QLineEdit::textChanged, &dialog, validate);
     connect(model(), &QAbstractItemModel::rowsInserted, &dialog, validate, Qt::QueuedConnection);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    validate();
+    updateFields();
     if (dialog.exec() != QDialog::Accepted)
         return;
     const PointAddress key{ca, ioa->value()};
     if (key != old && _states.contains(key))
         return;
     definition.name = name->text().trimmed();
-    definition.unit = unit->text().trimmed();
-    definition.decimals = decimals->value();
+    definition.offText = offText->isHidden() ? original.offText : offText->text().trimmed();
+    definition.onText = onText->isHidden() ? original.onText : onText->text().trimmed();
+    definition.unit = unit->isHidden() ? original.unit : unit->text().trimmed();
+    definition.decimals = decimals->isHidden() ? original.decimals : decimals->value();
     if (type->currentIndex())
         definition.type = type->currentText();
     if (!create && key != old) {

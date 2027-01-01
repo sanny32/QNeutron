@@ -111,9 +111,10 @@ int main(int argc, char **argv)
         search->clear();
         controller->frameTransferred(QByteArray::fromHex("680e0000000064010600010000000014"), false);
         controller->frameTransferred(QByteArray::fromHex("680e00000200010103000100e9030001"), true);
-        auto showTip = [](QTableWidget *view, int column) {
+        auto showTip = [](QTableWidget *view, int column, QPoint pos = {}) {
             const auto index = view->model()->index(0, column);
-            const auto pos = view->visualRect(index).center();
+            if (pos.isNull())
+                pos = view->visualRect(index).center();
             QHelpEvent event(QEvent::ToolTip, pos, view->viewport()->mapToGlobal(pos));
             QStyleOptionViewItem option;
             option.initFrom(view);
@@ -122,6 +123,11 @@ int main(int argc, char **argv)
         auto *traffic = window.findChild<QTableWidget *>("traffic");
         if (!traffic || showTip(traffic, 1) || showTip(table, 1))
             return 30;
+        const auto pointType = table->item(0, 2)->text();
+        table->item(0, 2)->setText("M_ME_NC_1");
+        if (showTip(table, 2))
+            return 54;
+        table->item(0, 2)->setText(pointType);
         traffic->selectAll();
         traffic->findChild<QAction *>("copyHex")->trigger();
         const QString firstFrame = "68 0E 00 00 00 00 64 01 06 00 01 00 00 00 00 14";
@@ -208,6 +214,10 @@ int main(int argc, char **argv)
         table->setColumnWidth(1, 45);
         if (!showTip(table, 1) || QToolTip::text() != "Local mode")
             return 31;
+        const QPoint blank(table->columnViewportPosition(1) + 5, table->rowViewportPosition(1) + table->rowHeight(1) + 5);
+        if (table->indexAt(blank).isValid() || showTip(table, 1, blank)
+            || showTip(table, 1, table->visualItemRect(table->item(0, 2)).center()))
+            return 53;
         table->setColumnWidth(1, nameWidth);
         if (showTip(table, 1))
             return 32;

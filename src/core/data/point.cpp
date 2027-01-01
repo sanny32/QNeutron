@@ -47,12 +47,12 @@ bool PointCsv::write(const QString &path, const Points &points, QString &error)
     }
     QTextStream out(&file);
     out.setGenerateByteOrderMark(true);
-    out << "IOA,Name,Type,Unit,Scale,Offset,Decimals\r\n";
+    out << "IOA,Name,Type,Unit,Scale,Offset,Decimals,OffText,OnText\r\n";
     for (auto [ioa, point] : points.asKeyValueRange()) {
         out << ioa << ',' << quoted(point.name) << ',' << point.type << ',' << quoted(point.unit)
             << ',' << QString::number(point.scale, 'g', 17) << ',' << QString::number(point.offset, 'g', 17)
             << ',' << (point.decimals == PointDefinition::AutoDecimals ? QString() : QString::number(point.decimals))
-            << "\r\n";
+            << ',' << quoted(point.offText) << ',' << quoted(point.onText) << "\r\n";
     }
     out.flush();
     if (out.status() != QTextStream::Ok || !file.commit()) {
@@ -151,6 +151,8 @@ bool PointCsv::read(const QString &path, quint32 maxIoa, Points &points, QString
                 if (!ok || point.decimals < 0 || point.decimals > PointDefinition::MaxDecimals)
                     return fail("Invalid number of decimal places.");
             }
+            point.offText = get("offtext").trimmed();
+            point.onText = get("ontext").trimmed();
             loaded.insert(ioa, point);
         }
         ++record;

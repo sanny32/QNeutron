@@ -25,10 +25,11 @@ Reading reading(const QIecInformationObject &object)
     return std::visit([](const auto &p) -> Reading {
         using T = std::decay_t<decltype(p)>;
         if constexpr (std::is_same_v<T, QIecSinglePoint>)
-            return {p.value ? "On" : "Off", quality(p.quality)};
+            return {p.value ? "On" : "Off", quality(p.quality), {},
+                    p.value ? QIecDoubleState::On : QIecDoubleState::Off};
         else if constexpr (std::is_same_v<T, QIecDoublePoint>) {
             static const QStringList states{"Intermediate", "Off", "On", "Indeterminate"};
-            return {states.value(int(p.value)), quality(p.quality)};
+            return {states.value(int(p.value)), quality(p.quality), {}, p.value};
         } else if constexpr (std::is_same_v<T, QIecNormalizedValue>)
             return {QString::number(p.rawValue / 32768.0), quality(p.quality), p.rawValue / 32768.0};
         else if constexpr (std::is_same_v<T, QIecScaledValue> || std::is_same_v<T, QIecFloatValue>)

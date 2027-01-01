@@ -7,6 +7,7 @@ struct Reading
 {
     QString value, status;
     std::optional<double> analog;
+    std::optional<QIecDoubleState> discrete;
 };
 Reading reading(const QIecInformationObject &object);
 QString timeTag(const QIecInformationObject &object);
