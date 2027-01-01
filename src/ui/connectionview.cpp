@@ -1,5 +1,6 @@
 #include "connectionview.h"
 #include "appicons.h"
+#include "logactions.h"
 #include "style/itemdelegate.h"
 #include "style/appstyle.h"
 #include "dialogs/commanddialog.h"
@@ -139,6 +140,8 @@ ConnectionView::ConnectionView()
     _logs->addTab(_events, "Events");
     _traffic->setObjectName("traffic");
     _events->setObjectName("events");
+    LogActions::install(_traffic, true);
+    LogActions::install(_events, false);
     connect(_search, &QLineEdit::textChanged, this, &ConnectionView::filter);
     connect(_types, &QComboBox::currentIndexChanged, this, &ConnectionView::filter);
 
@@ -537,6 +540,7 @@ void ConnectionView::logFrame(const QByteArray &frame, bool incoming)
     appendLog(_traffic, {now(), incoming ? "RX" : "TX", decoded.format, decoded.type,
                          decoded.ca, decoded.summary});
     const int row = _traffic->rowCount() - 1;
+    _traffic->item(row, 0)->setData(Qt::UserRole, frame);
     _traffic->item(row, 1)->setData(Qt::UserRole, !incoming);
     if (!decoded.type.isEmpty())
         _traffic->item(row, 5)->setToolTip(decoded.summary + "\n" + QString::fromLatin1(frame.toHex(' ')));

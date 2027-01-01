@@ -11,6 +11,8 @@ add_library(qneutron_ui STATIC
     style/appstyle.h
     style/itemdelegate.cpp
     style/itemdelegate.h
+    logactions.cpp
+    logactions.h
     mainwindow.cpp
     mainwindow.h
     connectionview.cpp

@@ -1,6 +1,9 @@
 #include "mainwindow.h"
 #include "iec60870/connectioncontroller.h"
 #include "dialogs/connectiondialog.h"
+#include <QClipboard>
+#include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QDialogButtonBox>
 #include <QSpinBox>
 #include <QPushButton>
@@ -114,6 +117,38 @@ int main(int argc, char **argv)
         auto *traffic = window.findChild<QTableWidget *>("traffic");
         if (!traffic || showTip(traffic, 1) || showTip(table, 1))
             return 30;
+        traffic->selectAll();
+        traffic->findChild<QAction *>("copyHex")->trigger();
+        const QString firstFrame = "68 0E 00 00 00 00 64 01 06 00 01 00 00 00 00 14";
+        if (app.clipboard()->text() != firstFrame + "\n68 0E 00 00 02 00 01 01 03 00 01 00 E9 03 00 01")
+            return 33;
+        traffic->findChild<QAction *>("copyRows")->trigger();
+        const auto lines = app.clipboard()->text().split('\n');
+        if (lines.size() != 2 || !lines[0].contains("\tTX\t") || !lines[1].contains("\tRX\t"))
+            return 34;
+        bool inspected = false;
+        QTimer::singleShot(0, [&] {
+            auto *dialog = qobject_cast<QDialog *>(app.activeModalWidget());
+            inspected = dialog->findChild<QPlainTextEdit *>()->toPlainText() == firstFrame;
+            dialog->reject();
+        });
+        traffic->cellDoubleClicked(0, 1);
+        if (!inspected)
+            return 35;
+        auto *events = window.findChild<QTableWidget *>("events");
+        controller->linkError("Test event");
+        const int eventCount = events->rowCount();
+        events->selectRow(eventCount - 1);
+        events->findChild<QAction *>("copyRows")->trigger();
+        if (!app.clipboard()->text().endsWith("\tTest event") || events->findChild<QAction *>("copyHex"))
+            return 36;
+        QTimer::singleShot(0, [] {
+            auto *prompt = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            prompt->button(QMessageBox::Yes)->click();
+        });
+        traffic->findChild<QAction *>("clearLog")->trigger();
+        if (traffic->rowCount() || events->rowCount() != eventCount)
+            return 37;
         const int nameWidth = table->columnWidth(1);
         table->setColumnWidth(1, 45);
         if (!showTip(table, 1) || QToolTip::text() != "Local mode")
