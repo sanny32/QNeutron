@@ -1,6 +1,7 @@
 #include "mainwindow.h"
 #include "appicons.h"
 #include "apptheme.h"
+#include "style/apppalette.h"
 #include "style/appstyle.h"
 #include "style/itemdelegate.h"
 #include "dialogs/connectiondialog.h"
@@ -73,9 +74,10 @@ public:
 protected:
     void paintEvent(QPaintEvent *event) override
     {
-        QColor tint = palette().color(QPalette::Link);
-        tint.setAlpha(window()->focusWidget() && parentWidget()->isAncestorOf(window()->focusWidget()) ? 48 : 26);
-        QPainter(this).fillRect(rect(), tint);
+        QLinearGradient background(0, 0, width(), 0);
+        background.setColorAt(0, AppPalette::isDark(palette()) ? QColor(0x343434) : QColor(0xe3e6ea));
+        background.setColorAt(1, palette().color(QPalette::Window));
+        QPainter(this).fillRect(rect(), background);
         QLabel::paintEvent(event);
     }
 };
@@ -88,9 +90,7 @@ QFrame *section(const QString &name, QVBoxLayout *&layout)
     layout = new QVBoxLayout(frame);
     layout->setContentsMargins(1, 1, 1, 2);
     layout->setSpacing(0);
-    auto *title = new SectionTitle(name);
-    layout->addWidget(title);
-    QObject::connect(qApp, &QApplication::focusChanged, title, [title] { title->update(); });
+    layout->addWidget(new SectionTitle(name));
     return frame;
 }
 
