@@ -36,7 +36,6 @@ PointTable::PointTable(QHBoxLayout *filters) : QTableWidget(0, 8)
     setColumnWidth(LastChange, 172);
     _search = new QLineEdit;
     _search->setObjectName("pointSearch");
-    _search->setMaximumWidth(400);
     _search->setPlaceholderText("Search points (name, IOA)…");
     _search->setClearButtonEnabled(true);
     _search->addAction(AppIcons::icon("search"), QLineEdit::LeadingPosition);
