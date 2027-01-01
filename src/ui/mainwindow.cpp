@@ -546,6 +546,10 @@ bool MainWindow::confirmClose()
     QMessageBox prompt(QMessageBox::Question, "Close session",
                        isWindowModified() ? "Save changes to the current session?" : "Close the current session?",
                        QMessageBox::Cancel, this);
+#ifdef Q_OS_MACOS
+    // Use the embedded artwork even when macOS still resolves an older bundle icon.
+    prompt.setIconPixmap(QApplication::windowIcon().pixmap(QSize(64, 64), devicePixelRatioF()));
+#endif
     if (connected)
         prompt.setInformativeText("All active connections in this session will be disconnected.");
     if (isWindowModified()) {

@@ -10,6 +10,13 @@ void answer(QMessageBox::StandardButton button)
         auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
         if (!box || !box->button(button))
             qFatal("Unexpected session prompt");
+#ifdef Q_OS_MACOS
+        if (box->button(QMessageBox::Save)) {
+            const auto image = box->iconPixmap().toImage();
+            if (image.isNull() || image.pixelColor(image.width() / 2, image.height() / 2) != QColor(255, 128, 0))
+                qFatal("Missing QNeutron icon in session prompt");
+        }
+#endif
         box->button(button)->click();
     });
 }
@@ -28,6 +35,7 @@ void sample(ConnectionView *view, quint16 ca, bool value)
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
+    app.setWindowIcon(QIcon(QStringLiteral(":/icons/QNeutron.png")));
     QTemporaryDir dir;
     if (!dir.isValid())
         return 1;

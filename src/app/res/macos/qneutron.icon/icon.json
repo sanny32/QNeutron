@@ -1,19 +1,8 @@
 {
   "fill" : {
-    "solid" : "srgb:0.14118,0.16078,0.21176,1.00000"
+    "automatic-gradient" : "extended-srgb:0.14118,0.16078,0.21176,1.00000"
   },
   "groups" : [
-    {
-      "layers" : [
-        {
-          "blend-mode" : "normal",
-          "fill" : "automatic",
-          "glass" : false,
-          "image-name" : "gradient.png",
-          "name" : "Graphite gradient"
-        }
-      ]
-    },
     {
       "layers" : [
         {

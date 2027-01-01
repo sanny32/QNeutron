@@ -7,7 +7,6 @@ function(qneutron_configure_target_macos target_name)
 
     set_property(TARGET ${target_name} APPEND PROPERTY LINK_DEPENDS
         "${MACOSX_COMPOSER_ICON}/icon.json"
-        "${MACOSX_COMPOSER_ICON}/Assets/gradient.png"
         "${MACOSX_COMPOSER_ICON}/Assets/qneutron-mac.png"
     )
     add_custom_command(TARGET ${target_name} POST_BUILD
