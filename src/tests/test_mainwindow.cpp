@@ -241,6 +241,16 @@ int main(int argc, char **argv)
                 return 9;
             if (i && AppPalette::isDark(table->palette()) != (i == 2))
                 return 10;
+            for (auto *grid : window.findChildren<QTableWidget *>()) {
+                for (auto group : {QPalette::Active, QPalette::Inactive}) {
+                    for (auto role : {QPalette::Highlight, QPalette::HighlightedText}) {
+                        if (grid->palette().color(group, role) != tree->palette().color(group, role))
+                            return 50;
+                    }
+                }
+            }
+            if (i == 1 && tree->palette().color(QPalette::Highlight) != QColor(0xd7e6fb))
+                return 51;
             auto *tabs = window.findChild<QTabBar *>();
             for (int active : {1, 0}) {
                 tabs->setCurrentIndex(active);

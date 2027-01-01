@@ -192,16 +192,6 @@ MainWindow::MainWindow(AppTheme &theme)
     _tree = new QTreeWidget;
     _tree->setHeaderHidden(true);
     _tree->setItemDelegate(new ItemDelegate(_tree));
-    auto applyTreePalette = [this](bool dark) {
-        QPalette colors = QApplication::palette();
-        if (!dark) {
-            colors.setColor(QPalette::Highlight, QColor(0xd7e6fb));
-            colors.setColor(QPalette::HighlightedText, colors.color(QPalette::Text));
-        }
-        _tree->setPalette(colors);
-    };
-    applyTreePalette(theme.isDark());
-    connect(&theme, &AppTheme::schemeChanged, this, applyTreePalette);
     _tree->setIconSize({18, 18});
     _tree->setIndentation(24);
     _tree->setFrameShape(QFrame::NoFrame);

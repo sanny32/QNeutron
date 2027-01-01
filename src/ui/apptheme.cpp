@@ -100,6 +100,13 @@ void AppTheme::applyPalette()
 
     _dark = dark;
     _applied = true;
-    QApplication::setPalette(AppPalette::build(dark));
+    auto palette = AppPalette::build(dark);
+    QApplication::setPalette(palette);
+    if (!dark) {
+        palette.setColor(QPalette::Highlight, QColor(0xd7e6fb));
+        palette.setColor(QPalette::HighlightedText, palette.color(QPalette::Text));
+    }
+    QApplication::setPalette(palette, "QTreeWidget");
+    QApplication::setPalette(palette, "QTableWidget");
     emit schemeChanged(dark);
 }
