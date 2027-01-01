@@ -27,17 +27,10 @@ bool editAdvanced(ConnectionSettings &settings, QWidget *parent)
         grid->addWidget(caption, row, column, Qt::AlignLeft | Qt::AlignVCenter);
         grid->addWidget(field, row, column + 1, Qt::AlignVCenter);
     };
-    auto *warning = new QLabel;
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     auto *ok = buttons->button(QDialogButtonBox::Ok);
     ok->setProperty(AppStyle::accentProperty, "primary");
-    layout->addWidget(warning);
     DialogLayout::setup(&dialog, layout, buttons);
-    auto validate = [warning, ok](const QString &error) {
-        warning->setText(error);
-        warning->setVisible(!error.isEmpty());
-        ok->setEnabled(error.isEmpty());
-    };
     auto number = [&addField](int column, QString key, QString label, int value, int min, int max) {
         auto *field = new QSpinBox;
         field->setObjectName(key);
@@ -69,12 +62,7 @@ bool editAdvanced(ConnectionSettings &settings, QWidget *parent)
         QObject::connect(retry, &QCheckBox::toggled, delay, &QWidget::setEnabled);
         number(right, "originator", "Originator address", settings.originator, 0, 255);
         auto check = [=] {
-            if (t2->value() >= t1->value())
-                validate("T2 must be less than T1.");
-            else if (w->value() > k->value())
-                validate("W must not exceed K.");
-            else
-                validate({});
+            ok->setEnabled(t2->value() < t1->value() && w->value() <= k->value());
         };
         for (auto *field : {t1, t2, k, w})
             QObject::connect(field, &QSpinBox::valueChanged, &dialog, check);
@@ -117,12 +105,9 @@ bool editAdvanced(ConnectionSettings &settings, QWidget *parent)
             master->setEnabled(isBalanced && width->value());
             test->setEnabled(isBalanced);
             poll->setEnabled(!isBalanced);
-            if (width->value() == 1 && (settings.line.linkAddress > 254 || (isBalanced && master->value() > 254)))
-                validate("One-byte link addresses must not exceed 254.");
-            else if (caSize->value() == 1 && settings.ca > 254)
-                validate("One-byte common addresses must not exceed 254.");
-            else
-                validate({});
+            const bool validLink = width->value() != 1
+                || (settings.line.linkAddress <= 254 && (!isBalanced || master->value() <= 254));
+            ok->setEnabled(validLink && (caSize->value() != 1 || settings.ca <= 254));
         };
         QObject::connect(balanced, &QComboBox::currentIndexChanged, &dialog, check);
         for (auto *field : {width, master, caSize, cot})
@@ -205,8 +190,6 @@ ConnectionDialog::ConnectionDialog(const ConnectionSettings &initial, QWidget *p
         ca = spin("Common address", initial.ca, 65534);
         ca->setObjectName("commonAddress");
     }
-    auto *warning = new QLabel;
-    form->addRow(warning);
     auto *advanced = new QPushButton("Advanced…");
     advanced->setObjectName("advanced");
     advanced->setAutoDefault(false);
@@ -222,14 +205,9 @@ ConnectionDialog::ConnectionDialog(const ConnectionSettings &initial, QWidget *p
         form->setRowVisible(baud, serial);
         form->setRowVisible(link, serial);
         link->setEnabled(_serialDraft.line.linkAddressSize != 0);
-        QString error;
-        if (serial && _serialDraft.line.linkAddressSize == 1 && link->value() > 254)
-            error = "One-byte link addresses must not exceed 254.";
-        else if (serial && ca && ca->value() > _serialDraft.maxCa())
-            error = "One-byte common addresses must not exceed 254.";
-        warning->setText(error);
-        form->setRowVisible(warning, !error.isEmpty());
-        buttons->button(QDialogButtonBox::Ok)->setEnabled(error.isEmpty()
+        const bool validLink = !serial || _serialDraft.line.linkAddressSize != 1 || link->value() <= 254;
+        const bool validCa = !serial || !ca || ca->value() <= _serialDraft.maxCa();
+        buttons->button(QDialogButtonBox::Ok)->setEnabled(validLink && validCa
             && !(serial ? device->currentText() : host->text()).trimmed().isEmpty());
     };
     auto resizeForm = [this, form, refresh] {
@@ -240,9 +218,9 @@ ConnectionDialog::ConnectionDialog(const ConnectionSettings &initial, QWidget *p
     };
     if (protocol)
         connect(protocol, &QComboBox::currentIndexChanged, this, resizeForm);
-    connect(link, &QSpinBox::valueChanged, this, resizeForm);
+    connect(link, &QSpinBox::valueChanged, this, refresh);
     if (ca)
-        connect(ca, &QSpinBox::valueChanged, this, resizeForm);
+        connect(ca, &QSpinBox::valueChanged, this, refresh);
     connect(device, &QComboBox::currentTextChanged, this, refresh);
     connect(host, &QLineEdit::textChanged, this, refresh);
     connect(advanced, &QPushButton::clicked, this, [=] {

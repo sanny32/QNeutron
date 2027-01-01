@@ -173,7 +173,20 @@ int main(int argc, char **argv)
             qFatal("Analog point dialog did not restore its size");
         if (!decimals->isEnabled() || decimals->value() != PointDefinition::AutoDecimals)
             qFatal("Expected automatic analog precision");
-        dialog->findChild<QLineEdit *>("pointScale")->setText("2.5");
+        auto *scale = dialog->findChild<QLineEdit *>("pointScale");
+        auto *ok = dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
+        scale->setText("0.1");
+        scale->insert("a");
+        scale->insert(",");
+        if (scale->text() != "0.1" || !ok->isEnabled())
+            qFatal("Scale accepted an invalid character");
+        scale->setText("-1,25e");
+        if (ok->isEnabled())
+            qFatal("Incomplete exponent accepted");
+        scale->insert("-3");
+        if (!ok->isEnabled())
+            qFatal("Valid scientific notation rejected");
+        scale->setText("2.5");
         dialog->findChild<QLineEdit *>("pointOffset")->setText("-1");
         dialog->findChild<QLineEdit *>("pointUnit")->setText("bar");
         dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
@@ -398,6 +411,9 @@ int main(int argc, char **argv)
         if (ok->isEnabled())
             qFatal("Invalid scale accepted");
         scale->setText("1,5");
+        scale->insert("a");
+        if (scale->text() != "1,5")
+            qFatal("Batch editor accepted an invalid character");
         if (!ok->isEnabled())
             qFatal("Cannot apply common settings");
         ok->click();
@@ -463,5 +479,29 @@ int main(int argc, char **argv)
         || !updated.value({1, 150}).offText.isEmpty() || !updated.value({1, 2}).unit.isEmpty()
         || updated.value({1, 3}).offText != "Стоп" || !updated.value({1, 2}).onText.isEmpty())
         return 40;
+
+    table->selectAll();
+    editSelected(table, [](QDialog *dialog, QPushButton *ok) {
+        dialog->findChild<QCheckBox *>("pointScaleCheck")->click();
+        dialog->findChild<QCheckBox *>("pointOffsetCheck")->click();
+        dialog->findChild<QLineEdit *>("pointScale")->setText("0,1");
+        dialog->findChild<QLineEdit *>("pointOffset")->setText("-0.2");
+        ok->click();
+    });
+    auto checkFormat = [](QDialog *dialog, QPushButton *) {
+        if (dialog->findChild<QLineEdit *>("pointScale")->text() != "0.1"
+            || dialog->findChild<QLineEdit *>("pointOffset")->text() != "-0.2")
+            qFatal("Unexpected scale or offset formatting");
+        dialog->reject();
+    };
+    editSelected(table, checkFormat);
+    const auto matches = table->findItems("0.2 Pa", Qt::MatchExactly);
+    if (matches.size() != 1)
+        return 41;
+    table->selectRow(matches.first()->row());
+    QTimer::singleShot(0, [checkFormat] {
+        checkFormat(qobject_cast<QDialog *>(QApplication::activeModalWidget()), nullptr);
+    });
+    action("editPoint")->trigger();
     return 0;
 }

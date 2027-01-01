@@ -20,6 +20,7 @@ add_library(qneutron_ui STATIC
     connectionview.cpp
     connectionview.h
     dialogs/dialoglayout.h
+    dialogs/decimalvalidator.h
     dialogs/csvfiledialog.h
     dialogs/commanddialog.cpp
     dialogs/commanddialog.h

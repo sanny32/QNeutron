@@ -1,3 +1,4 @@
+#include "appicons.h"
 #include "mainwindow.h"
 #include "connectionview.h"
 #include "apptheme.h"
@@ -35,7 +36,14 @@ void sample(ConnectionView *view, quint16 ca, bool value)
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
-    app.setWindowIcon(QIcon(QStringLiteral(":/icons/QNeutron.png")));
+    app.setWindowIcon(AppIcons::applicationIcon());
+#ifdef Q_OS_MACOS
+    const auto dock = app.windowIcon().pixmap(QSize(100, 100), 1.0).toImage();
+    if (dock.size() != QSize(100, 100) || dock.pixelColor(6, 50).alpha() != 0
+        || dock.pixelColor(8, 50).alpha() != 255 || dock.pixelColor(50, 25).red() < 240
+        || dock.pixelColor(50, 50) != QColor(255, 128, 0))
+        qFatal("Missing Dock margins, white Q or orange center");
+#endif
     QTemporaryDir dir;
     if (!dir.isValid())
         return 1;

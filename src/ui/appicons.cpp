@@ -204,6 +204,24 @@ QIcon tinted(const QByteArray &svg, Tint tint, StatusKind status = StatusKind::N
 
 namespace AppIcons {
 
+QIcon applicationIcon()
+{
+    const auto path = QStringLiteral(":/icons/QNeutron.png");
+#ifdef Q_OS_MACOS
+    // Keep the complete artwork at roughly 86% of the Dock width.
+    const QPixmap logo(path);
+    const int margin = logo.width() / 12;
+    QPixmap canvas(logo.size() + QSize(2 * margin, 2 * margin));
+    canvas.fill(Qt::transparent);
+    QPainter painter(&canvas);
+    painter.drawPixmap(margin, margin, logo);
+    painter.end();
+    return QIcon(canvas);
+#else
+    return QIcon(path);
+#endif
+}
+
 ///
 /// \brief Builds an icon whose outline follows the palette text colour.
 /// \param name Resource name under ":/icons/", without the ".svg" extension.

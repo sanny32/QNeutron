@@ -1,5 +1,6 @@
 #include "commanddialog.h"
 #include "dialogs/dialoglayout.h"
+#include "dialogs/decimalvalidator.h"
 #include "style/appstyle.h"
 #include "formatters/reading.h"
 #include <QtWidgets>
@@ -46,6 +47,11 @@ CommandDialog::CommandDialog(const QString &target, quint32 ioa, Type initial, Q
     form->addRow("Value", choice);
     auto *number = new QLineEdit;
     number->setObjectName("commandValue");
+    auto *decimal = new DecimalValidator(number);
+    auto *integer = new QIntValidator(-32768, 32767, number);
+    integer->setLocale(decimal->locale());
+    auto *bits32 = new QRegularExpressionValidator(
+        QRegularExpression(QStringLiteral("0[xX][0-9a-fA-F]{1,8}|[0-9]{1,10}")), number);
     form->addRow("Value", number);
     auto *pulse = new QComboBox;
     pulse->setObjectName("commandPulse");
@@ -80,6 +86,8 @@ CommandDialog::CommandDialog(const QString &target, quint32 ioa, Type initial, Q
             cmd.value = choice->currentIndex() - 1;
             cmd.pulse = pulse->currentIndex();
         } else {
+            if (!number->hasAcceptableInput())
+                return {};
             bool ok;
             auto text = number->text().trimmed();
             if (cmd.type == Type::BitString)
@@ -109,6 +117,12 @@ CommandDialog::CommandDialog(const QString &target, quint32 ioa, Type initial, Q
             choice->addItems({"Off", "On"});
         pulse->setCurrentIndex(0);
         number->clear();
+        if (current == Type::BitString)
+            number->setValidator(bits32);
+        else if (current == Type::Scaled)
+            number->setValidator(integer);
+        else
+            number->setValidator(decimal);
         switch (current) {
         case Type::Normalized: number->setPlaceholderText("-1 … 0.999969482421875"); break;
         case Type::Scaled: number->setPlaceholderText("-32768 … 32767"); break;

@@ -548,7 +548,7 @@ bool MainWindow::confirmClose()
                        QMessageBox::Cancel, this);
 #ifdef Q_OS_MACOS
     // Use the embedded artwork even when macOS still resolves an older bundle icon.
-    prompt.setIconPixmap(QApplication::windowIcon().pixmap(QSize(64, 64), devicePixelRatioF()));
+    prompt.setIconPixmap(QIcon(QStringLiteral(":/icons/QNeutron.png")).pixmap(QSize(64, 64), devicePixelRatioF()));
 #endif
     if (connected)
         prompt.setInformativeText("All active connections in this session will be disconnected.");

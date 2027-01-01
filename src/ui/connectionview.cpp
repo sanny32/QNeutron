@@ -318,16 +318,13 @@ void ConnectionView::configureStation(quint16 oldCa)
     interval->setSuffix(" s");
     interval->setValue(previousPoll.intervalSeconds);
     form->addRow("Periodic interrogation", interval);
-    auto *warning = new QLabel("This address is already in use.");
-    form->addRow(warning);
     form->setSizeConstraint(QLayout::SetFixedSize);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     buttons->button(QDialogButtonBox::Ok)->setProperty(AppStyle::accentProperty, "primary");
     DialogLayout::setup(&dialog, form, buttons);
-    auto validate = [this, oldCa, address, warning, buttons] {
+    auto validate = [this, oldCa, address, buttons] {
         const auto ca = address->value();
         const bool duplicate = ca != oldCa && _stations.contains(ca);
-        warning->setVisible(duplicate);
         buttons->button(QDialogButtonBox::Ok)->setEnabled(!duplicate);
     };
     connect(address, &QSpinBox::valueChanged, &dialog, validate);

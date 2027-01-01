@@ -16,6 +16,8 @@
 
 namespace AppIcons {
 
+QIcon applicationIcon();
+
 ///
 /// \brief Builds an icon whose outline follows the palette text colour.
 ///

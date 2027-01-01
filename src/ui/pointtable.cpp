@@ -1,6 +1,7 @@
 #include "pointtable.h"
 #include "appicons.h"
 #include "dialogs/dialoglayout.h"
+#include "dialogs/decimalvalidator.h"
 #include "dialogs/csvfiledialog.h"
 #include "style/appstyle.h"
 #include <QtWidgets>
@@ -461,6 +462,8 @@ void PointTable::editPoints(const QList<PointAddress> &selected)
     auto *unit = new QLineEdit;
     auto *scale = new QLineEdit;
     auto *offset = new QLineEdit;
+    scale->setValidator(new DecimalValidator(scale));
+    offset->setValidator(new DecimalValidator(offset));
     auto *decimals = new QComboBox;
     auto *offText = new QLineEdit;
     auto *onText = new QLineEdit;
@@ -478,7 +481,7 @@ void PointTable::editPoints(const QList<PointAddress> &selected)
         initText(unit, common(analog, &PointDefinition::unit));
         auto initNumber = [](QLineEdit *input, std::optional<double> value) {
             if (value)
-                input->setText(QString::number(*value, 'g', 17));
+                input->setText(QString::number(*value, 'g', QLocale::FloatingPointShortest));
             else
                 input->setPlaceholderText("Mixed");
         };
@@ -501,14 +504,10 @@ void PointTable::editPoints(const QList<PointAddress> &selected)
     ok->setProperty(AppStyle::accentProperty, "primary");
     DialogLayout::setup(&dialog, form, buttons);
     const QList<QCheckBox *> checks{setUnit, setScale, setOffset, setDecimals, setOff, setOn};
-    PointDefinition changes;
-    auto validate = [=, &changes] {
-        bool validScale, validOffset;
-        changes.scale = scale->text().trimmed().replace(',', '.').toDouble(&validScale);
-        changes.offset = offset->text().trimmed().replace(',', '.').toDouble(&validOffset);
+    auto validate = [=] {
         const bool any = std::any_of(checks.cbegin(), checks.cend(), [](auto *check) { return check->isChecked(); });
-        ok->setEnabled(any && (!setScale->isChecked() || (validScale && std::isfinite(changes.scale)))
-                       && (!setOffset->isChecked() || (validOffset && std::isfinite(changes.offset)))
+        ok->setEnabled(any && (!setScale->isChecked() || scale->hasAcceptableInput())
+                       && (!setOffset->isChecked() || offset->hasAcceptableInput())
                        && (!setDecimals->isChecked() || decimals->currentIndex() >= 0));
     };
     for (auto *check : checks)
@@ -522,6 +521,9 @@ void PointTable::editPoints(const QList<PointAddress> &selected)
     if (dialog.exec() != QDialog::Accepted)
         return;
 
+    PointDefinition changes;
+    changes.scale = scale->text().replace(',', '.').toDouble();
+    changes.offset = offset->text().replace(',', '.').toDouble();
     changes.unit = unit->text().trimmed();
     changes.decimals = decimals->currentData().toInt();
     changes.offText = offText->text().trimmed();
@@ -605,7 +607,8 @@ void PointTable::editPoint(bool create)
     unit->setObjectName("pointUnit");
     form->addRow("Unit", unit);
     auto decimal = [form](QString label, QString id, double value) {
-        auto *input = new QLineEdit(QString::number(value, 'g', 17));
+        auto *input = new QLineEdit(QString::number(value, 'g', QLocale::FloatingPointShortest));
+        input->setValidator(new DecimalValidator(input));
         input->setObjectName(id);
         form->addRow(label, input);
         return input;
@@ -619,30 +622,14 @@ void PointTable::editPoint(bool create)
     decimals->setValue(original.decimals);
     form->addRow("Decimal places", decimals);
     const auto wireType = _states.value(old).wireType;
-    auto *warning = new QLabel;
-    form->addRow(warning);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     buttons->button(QDialogButtonBox::Ok)->setProperty(AppStyle::accentProperty, "primary");
     DialogLayout::setup(&dialog, form, buttons);
-    PointDefinition definition;
-    auto validate = [=, &definition] {
-        bool validScale = true, validOffset = true;
-        if (!scale->isHidden()) {
-            definition.scale = scale->text().trimmed().replace(',', '.').toDouble(&validScale);
-            definition.offset = offset->text().trimmed().replace(',', '.').toDouble(&validOffset);
-        } else {
-            definition.scale = original.scale;
-            definition.offset = original.offset;
-        }
+    auto validate = [=] {
         const PointAddress key{ca, ioa->value()};
-        QString error;
-        if (key != old && _states.contains(key))
-            error = "This IOA is already in use.";
-        else if (!validScale || !validOffset || !definition.valid())
-            error = "Enter a valid scale and offset.";
-        warning->setText(error);
-        warning->setVisible(!error.isEmpty());
-        buttons->button(QDialogButtonBox::Ok)->setEnabled(error.isEmpty());
+        const bool available = key == old || !_states.contains(key);
+        const bool validNumbers = scale->isHidden() || (scale->hasAcceptableInput() && offset->hasAcceptableInput());
+        buttons->button(QDialogButtonBox::Ok)->setEnabled(available && validNumbers);
     };
     auto updateFields = [=, &dialog] {
         const auto effectiveType = type->currentIndex() ? type->currentText() : wireType;
@@ -673,6 +660,9 @@ void PointTable::editPoint(bool create)
     const PointAddress key{ca, ioa->value()};
     if (key != old && _states.contains(key))
         return;
+    PointDefinition definition;
+    definition.scale = scale->isHidden() ? original.scale : scale->text().replace(',', '.').toDouble();
+    definition.offset = offset->isHidden() ? original.offset : offset->text().replace(',', '.').toDouble();
     definition.name = name->text().trimmed();
     definition.offText = offText->isHidden() ? original.offText : offText->text().trimmed();
     definition.onText = onText->isHidden() ? original.onText : onText->text().trimmed();
