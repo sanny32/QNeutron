@@ -397,7 +397,10 @@ void PointTable::setupActions()
             menu.addAction(edit);
             edit->setText(selected.size() > 1 ? "Edit points…" : "Edit point…");
             edit->setEnabled(selected.size() == 1 || std::any_of(selected.cbegin(), selected.cend(),
-                [this](const PointAddress &key) { return _states.value(key).isAnalog(); }));
+                [this](const PointAddress &key) {
+                    const auto &state = _states[key];
+                    return state.isAnalog() || state.isBinary();
+                }));
             remove->setText(selected.size() == 1 ? "Remove point…" : "Remove points…");
             menu.addAction(remove);
             remove->setEnabled(!selected.isEmpty());
@@ -416,26 +419,31 @@ void PointTable::setupActions()
 
 void PointTable::editPoints(const QList<PointAddress> &selected)
 {
-    QList<PointAddress> analog;
+    QList<PointAddress> analog, binary;
     for (const auto &key : selected) {
-        if (_states.value(key).isAnalog())
+        const auto &state = _states[key];
+        if (state.isAnalog())
             analog.append(key);
+        else if (state.isBinary())
+            binary.append(key);
     }
-    if (analog.isEmpty())
+    if (analog.isEmpty() && binary.isEmpty())
         return;
 
     QDialog dialog(this);
-    dialog.setWindowTitle(QString("Edit points (%1)").arg(analog.size()));
+    dialog.setWindowTitle(QString("Edit points (%1)").arg(analog.size() + binary.size()));
     dialog.setMinimumWidth(360);
     auto *form = new QGridLayout;
     form->setColumnStretch(1, 1);
-    const auto first = _states.value(analog.first()).definition;
-    auto common = [&](auto member) {
-        return std::all_of(analog.cbegin(), analog.cend(), [&](const PointAddress &key) {
-            return _states.constFind(key)->definition.*member == first.*member;
-        });
+    auto common = [&](const QList<PointAddress> &keys, auto member) {
+        auto first = _states.constFind(keys.first())->definition.*member;
+        for (const auto &key : keys) {
+            if (_states.constFind(key)->definition.*member != first)
+                return std::optional<decltype(first)>{};
+        }
+        return std::optional<decltype(first)>{first};
     };
-    auto field = [form, row = 0](QString label, QString id, QWidget *editor) mutable {
+    auto field = [form, row = 0](QString label, QString id, QWidget *editor, bool visible) mutable {
         auto *check = new QCheckBox(label);
         check->setObjectName(id + "Check");
         editor->setObjectName(id);
@@ -443,6 +451,10 @@ void PointTable::editPoints(const QList<PointAddress> &selected)
         connect(check, &QCheckBox::toggled, editor, &QWidget::setEnabled);
         form->addWidget(check, row, 0, Qt::AlignLeft | Qt::AlignVCenter);
         form->addWidget(editor, row, 1, Qt::AlignVCenter);
+        if (!visible) {
+            check->hide();
+            editor->hide();
+        }
         ++row;
         return check;
     };
@@ -450,43 +462,56 @@ void PointTable::editPoints(const QList<PointAddress> &selected)
     auto *scale = new QLineEdit;
     auto *offset = new QLineEdit;
     auto *decimals = new QComboBox;
-    auto *setUnit = field("Unit", "pointUnit", unit);
-    auto *setScale = field("Scale", "pointScale", scale);
-    auto *setOffset = field("Offset", "pointOffset", offset);
-    auto *setDecimals = field("Decimal places", "pointDecimals", decimals);
-    if (common(&PointDefinition::unit))
-        unit->setText(first.unit);
-    else
-        unit->setPlaceholderText("Mixed");
-    if (common(&PointDefinition::scale))
-        scale->setText(QString::number(first.scale, 'g', 17));
-    else
-        scale->setPlaceholderText("Mixed");
-    if (common(&PointDefinition::offset))
-        offset->setText(QString::number(first.offset, 'g', 17));
-    else
-        offset->setPlaceholderText("Mixed");
-    decimals->addItem("Auto", PointDefinition::AutoDecimals);
-    for (int n = 0; n <= PointDefinition::MaxDecimals; ++n)
-        decimals->addItem(QString::number(n), n);
-    decimals->setPlaceholderText("Mixed");
-    decimals->setCurrentIndex(common(&PointDefinition::decimals) ? decimals->findData(first.decimals) : -1);
+    auto *offText = new QLineEdit;
+    auto *onText = new QLineEdit;
+    auto *setUnit = field("Unit", "pointUnit", unit, !analog.isEmpty());
+    auto *setScale = field("Scale", "pointScale", scale, !analog.isEmpty());
+    auto *setOffset = field("Offset", "pointOffset", offset, !analog.isEmpty());
+    auto *setDecimals = field("Decimal places", "pointDecimals", decimals, !analog.isEmpty());
+    auto *setOff = field("Off text", "pointOffText", offText, !binary.isEmpty());
+    auto *setOn = field("On text", "pointOnText", onText, !binary.isEmpty());
+    auto initText = [](QLineEdit *input, const std::optional<QString> &value, QString fallback = {}) {
+        input->setText(value.value_or(QString()));
+        input->setPlaceholderText(value ? fallback : QString("Mixed"));
+    };
+    if (!analog.isEmpty()) {
+        initText(unit, common(analog, &PointDefinition::unit));
+        auto initNumber = [](QLineEdit *input, std::optional<double> value) {
+            if (value)
+                input->setText(QString::number(*value, 'g', 17));
+            else
+                input->setPlaceholderText("Mixed");
+        };
+        initNumber(scale, common(analog, &PointDefinition::scale));
+        initNumber(offset, common(analog, &PointDefinition::offset));
+        decimals->addItem("Auto", PointDefinition::AutoDecimals);
+        for (int n = 0; n <= PointDefinition::MaxDecimals; ++n)
+            decimals->addItem(QString::number(n), n);
+        decimals->setPlaceholderText("Mixed");
+        const auto precision = common(analog, &PointDefinition::decimals);
+        decimals->setCurrentIndex(precision ? decimals->findData(*precision) : -1);
+    }
+    if (!binary.isEmpty()) {
+        initText(offText, common(binary, &PointDefinition::offText), "Off");
+        initText(onText, common(binary, &PointDefinition::onText), "On");
+    }
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     auto *ok = buttons->button(QDialogButtonBox::Ok);
     ok->setProperty(AppStyle::accentProperty, "primary");
     DialogLayout::setup(&dialog, form, buttons);
+    const QList<QCheckBox *> checks{setUnit, setScale, setOffset, setDecimals, setOff, setOn};
     PointDefinition changes;
     auto validate = [=, &changes] {
         bool validScale, validOffset;
         changes.scale = scale->text().trimmed().replace(',', '.').toDouble(&validScale);
         changes.offset = offset->text().trimmed().replace(',', '.').toDouble(&validOffset);
-        const bool any = setUnit->isChecked() || setScale->isChecked() || setOffset->isChecked() || setDecimals->isChecked();
+        const bool any = std::any_of(checks.cbegin(), checks.cend(), [](auto *check) { return check->isChecked(); });
         ok->setEnabled(any && (!setScale->isChecked() || (validScale && std::isfinite(changes.scale)))
                        && (!setOffset->isChecked() || (validOffset && std::isfinite(changes.offset)))
                        && (!setDecimals->isChecked() || decimals->currentIndex() >= 0));
     };
-    for (auto *check : {setUnit, setScale, setOffset, setDecimals})
+    for (auto *check : checks)
         connect(check, &QCheckBox::toggled, &dialog, validate);
     connect(scale, &QLineEdit::textChanged, &dialog, validate);
     connect(offset, &QLineEdit::textChanged, &dialog, validate);
@@ -499,10 +524,12 @@ void PointTable::editPoints(const QList<PointAddress> &selected)
 
     changes.unit = unit->text().trimmed();
     changes.decimals = decimals->currentData().toInt();
+    changes.offText = offText->text().trimmed();
+    changes.onText = onText->text().trimmed();
     bool changed = false;
-    for (const auto &key : analog) {
+    for (const auto &key : analog + binary) {
         auto it = _states.find(key);
-        if (it == _states.end() || !it->isAnalog())
+        if (it == _states.end())
             continue;
         bool modified = false;
         auto apply = [&](QCheckBox *check, auto member) {
@@ -511,10 +538,15 @@ void PointTable::editPoints(const QList<PointAddress> &selected)
                 modified = true;
             }
         };
-        apply(setUnit, &PointDefinition::unit);
-        apply(setScale, &PointDefinition::scale);
-        apply(setOffset, &PointDefinition::offset);
-        apply(setDecimals, &PointDefinition::decimals);
+        if (it->isAnalog()) {
+            apply(setUnit, &PointDefinition::unit);
+            apply(setScale, &PointDefinition::scale);
+            apply(setOffset, &PointDefinition::offset);
+            apply(setDecimals, &PointDefinition::decimals);
+        } else if (it->isBinary()) {
+            apply(setOff, &PointDefinition::offText);
+            apply(setOn, &PointDefinition::onText);
+        }
         if (modified) {
             it->configured = true;
             display(*it);
@@ -614,7 +646,7 @@ void PointTable::editPoint(bool create)
     };
     auto updateFields = [=, &dialog] {
         const auto effectiveType = type->currentIndex() ? type->currentText() : wireType;
-        const bool binary = effectiveType.startsWith("M_SP_") || effectiveType.startsWith("M_DP_");
+        const bool binary = PointDefinition::isBinaryType(effectiveType);
         const bool discrete = binary || effectiveType.startsWith("M_PS_");
         form->setRowVisible(offText, binary);
         form->setRowVisible(onText, binary);

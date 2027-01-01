@@ -19,6 +19,10 @@ struct PointDefinition
     QString offText;
     QString onText;
 
+    static bool isBinaryType(const QString &type)
+    {
+        return type.startsWith("M_SP_") || type.startsWith("M_DP_");
+    }
     static QStringList types();
     bool valid() const;
 };

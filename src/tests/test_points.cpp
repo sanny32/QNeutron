@@ -20,7 +20,11 @@ void receive(ConnectionView *view, quint16 ca, quint32 ioa, float value, bool in
 
 void editSelected(PointTable *table, std::function<void(QDialog *, QPushButton *)> edit)
 {
-    QTimer::singleShot(0, [edit] {
+    int count = 0;
+    for (const auto &index : table->selectionModel()->selectedRows())
+        if (!table->isRowHidden(index.row()))
+            ++count;
+    QTimer::singleShot(0, [edit, count] {
         auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
         QAction *action = nullptr;
         if (menu) {
@@ -34,16 +38,20 @@ void editSelected(PointTable *table, std::function<void(QDialog *, QPushButton *
         if (!action || !action->isEnabled() || action->text() != "Edit points…")
             qFatal("Missing batch edit action");
         menu->close();
-        QTimer::singleShot(0, [edit] {
+        QTimer::singleShot(0, [edit, count] {
             auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-            if (!dialog || dialog->windowTitle() != "Edit points (2)")
-                qFatal("Expected batch editor");
+            if (!dialog || dialog->windowTitle() != QString("Edit points (%1)").arg(count))
+                qFatal("Expected batch editor for %d points, got %s", count, dialog ? qPrintable(dialog->windowTitle()) : "none");
             auto *ok = dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
             if (ok->isEnabled())
                 qFatal("No fields selected");
-            for (const QString id : {"pointUnit", "pointScale", "pointOffset", "pointDecimals"}) {
+            for (const QString id : {"pointUnit", "pointScale", "pointOffset", "pointDecimals", "pointOnText", "pointOffText"}) {
                 auto *check = dialog->findChild<QCheckBox *>(id + "Check");
                 auto *field = dialog->findChild<QWidget *>(id);
+                if (check->isVisible() != field->isVisible())
+                    qFatal("Mismatched batch field visibility");
+                if (!check->isVisible())
+                    continue;
                 if (qAbs(check->geometry().center().y() - field->geometry().center().y()) > 1)
                     qFatal("Misaligned batch editor row: %s", qPrintable(id));
             }
@@ -415,5 +423,45 @@ int main(int argc, char **argv)
         return 38;
     if (saved.first().points.value({1, 150}).decimals != 3)
         return 33;
+
+    digital.typeId = QIecTypeId::M_SP_NA_1;
+    digital.objects.clear();
+    digital.objects.append({3, QIecSinglePoint{true, {}}, {}});
+    client->asduReceived(digital);
+    table->clearSelection();
+    for (int row = 0; row < table->rowCount(); ++row) {
+        const auto ioa = cell(row, PointTable::IOA).toInt();
+        if (ioa == 2 || ioa == 3)
+            table->selectionModel()->select(table->model()->index(row, 0),
+                                            QItemSelectionModel::Select | QItemSelectionModel::Rows);
+    }
+    editSelected(table, [](QDialog *dialog, QPushButton *ok) {
+        auto *on = dialog->findChild<QLineEdit *>("pointOnText");
+        if (!on->isVisible() || on->placeholderText() != "Mixed" || on->isEnabled()
+            || dialog->findChild<QWidget *>("pointUnit")->isVisible())
+            qFatal("Incorrect discrete batch fields");
+        dialog->findChild<QCheckBox *>("pointOnTextCheck")->click();
+        on->setText("Работа");
+        ok->click();
+    });
+    if (value(3) != "Работа" || value(2) != "Indeterminate"
+        || !checkDouble(QIecDoubleState::On, "Работа") || !checkDouble(QIecDoubleState::Off, "Открыт"))
+        return 39;
+    table->selectAll();
+    editSelected(table, [](QDialog *dialog, QPushButton *ok) {
+        if (dialog->findChild<QLineEdit *>("pointOnText")->text() != "Работа")
+            qFatal("Missing common discrete label");
+        for (auto id : {"pointOnTextCheck", "pointOffTextCheck", "pointUnitCheck"})
+            dialog->findChild<QCheckBox *>(id)->click();
+        dialog->findChild<QLineEdit *>("pointOnText")->clear();
+        dialog->findChild<QLineEdit *>("pointOffText")->setText("Стоп");
+        dialog->findChild<QLineEdit *>("pointUnit")->setText("Pa");
+        ok->click();
+    });
+    const auto updated = view->snapshot().points;
+    if (value(3) != "On" || value(2) != "Стоп" || value(101) != "7 Pa"
+        || !updated.value({1, 150}).offText.isEmpty() || !updated.value({1, 2}).unit.isEmpty()
+        || updated.value({1, 3}).offText != "Стоп" || !updated.value({1, 2}).onText.isEmpty())
+        return 40;
     return 0;
 }

@@ -40,7 +40,9 @@ private:
         bool configured = false;
         QString wireType;
         Reading reading;
-        bool isAnalog() const { return (wireType.isEmpty() ? definition.type : wireType).startsWith("M_ME_"); }
+        const QString &effectiveType() const { return wireType.isEmpty() ? definition.type : wireType; }
+        bool isAnalog() const { return effectiveType().startsWith("M_ME_"); }
+        bool isBinary() const { return PointDefinition::isBinaryType(effectiveType()); }
         int row() const { return anchor->row(); }
     };
     State &ensurePoint(PointAddress key);
