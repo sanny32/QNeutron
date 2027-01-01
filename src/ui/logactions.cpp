@@ -1,3 +1,4 @@
+#include "dialogs/csvfiledialog.h"
 #include "dialogs/dialoglayout.h"
 #include "logactions.h"
 #include <QtWidgets>
@@ -43,21 +44,8 @@ QByteArray csvRow(QTableWidget *view, bool traffic, int row)
 
 QString choosePath(QTableWidget *view, const QString &title, bool recording)
 {
-    QFileDialog dialog(view, title, {}, "CSV files (*.csv)");
-    dialog.setAcceptMode(QFileDialog::AcceptSave);
-    dialog.setDefaultSuffix("csv");
     const auto prefix = view->objectName() + (recording ? "_live_" : "_");
-    dialog.selectFile(prefix + QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss_zzz") + ".csv");
-    if (dialog.exec() != QDialog::Accepted)
-        return {};
-    const auto path = dialog.selectedFiles().first();
-    for (auto *file : view->window()->findChildren<QFile *>("activeLogFile")) {
-        if (file->isOpen() && QFileInfo(*file) == QFileInfo(path)) {
-            QMessageBox::warning(view, title, "This file is already being recorded. Choose another file.");
-            return {};
-        }
-    }
-    return path;
+    return chooseCsvPath(view, title, prefix + QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss_zzz") + ".csv");
 }
 
 void saveLog(QTableWidget *view, bool traffic)

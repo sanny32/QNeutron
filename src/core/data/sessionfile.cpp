@@ -49,10 +49,21 @@ QJsonObject encode(const SessionConnection &connection)
     }
     if (!stations.isEmpty())
         entry["stations"] = stations;
-    QJsonArray names;
-    for (auto [address, name] : connection.names.asKeyValueRange())
-        names.append(QJsonObject{{"ca", address.first}, {"ioa", int(address.second)}, {"name", name}});
-    entry["points"] = names;
+    QJsonArray points;
+    for (auto [address, point] : connection.points.asKeyValueRange()) {
+        points.append(QJsonObject{{"ca", address.first}, {"ioa", int(address.second)}, {"name", point.name},
+                                  {"type", point.type}, {"unit", point.unit},
+                                  {"scale", point.scale}, {"offset", point.offset}});
+    }
+    entry["points"] = points;
+    if (!connection.removedPoints.isEmpty()) {
+        QJsonArray removed;
+        auto addresses = connection.removedPoints.values();
+        std::sort(addresses.begin(), addresses.end());
+        for (const auto &key : addresses)
+            removed.append(QJsonObject{{"ca", key.first}, {"ioa", int(key.second)}});
+        entry["removedPoints"] = removed;
+    }
     return entry;
 }
 
@@ -126,19 +137,35 @@ bool decode(const QJsonObject &entry, SessionConnection &connection)
             return false;
         connection.polling.insert(address, StationPoll{poll["onConnect"].toBool(), interval});
     }
-    const auto points = entry["points"].toArray();
-    for (const auto &value : points) {
-        const auto point = value.toObject();
-        const int station = point["ca"].toInt();
-        const int ioa = point["ioa"].toInt(-1);
-        const auto name = point["name"].toString();
-        if (!ca || station < 1 || station > s.maxCa() || connection.removedStations.contains(station)
-            || ioa < 0 || ioa > s.maxIoa() || name.isEmpty())
-            return false;
-        const auto key = qMakePair(quint16(station), quint32(ioa));
-        if (connection.names.contains(key))
-            return false;
-        connection.names.insert(key, name);
+    if (entry.contains("removedPoints") && !entry["removedPoints"].isArray())
+        return false;
+    for (bool removed : {false, true}) {
+        const auto entries = entry[removed ? "removedPoints" : "points"].toArray();
+        for (const auto &value : entries) {
+            const auto point = value.toObject();
+            const int station = point["ca"].toInt();
+            const int ioa = point["ioa"].toInt(-1);
+            if (!ca || station < 1 || station > s.maxCa() || connection.removedStations.contains(station)
+                || ioa < 0 || ioa > s.maxIoa())
+                return false;
+            const PointAddress key{station, ioa};
+            if (connection.points.contains(key) || connection.removedPoints.contains(key))
+                return false;
+            if (removed) {
+                connection.removedPoints.insert(key);
+                continue;
+            }
+            if (!point["name"].isString() || (point.contains("type") && !point["type"].isString())
+                || (point.contains("unit") && !point["unit"].isString())
+                || (point.contains("scale") && !point["scale"].isDouble())
+                || (point.contains("offset") && !point["offset"].isDouble()))
+                return false;
+            PointDefinition definition{point["name"].toString(), point["type"].toString(), point["unit"].toString(),
+                                       point["scale"].toDouble(1), point["offset"].toDouble()};
+            if (!definition.valid())
+                return false;
+            connection.points.insert(key, definition);
+        }
     }
     return true;
 }

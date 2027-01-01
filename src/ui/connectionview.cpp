@@ -5,12 +5,11 @@
 #include "style/itemdelegate.h"
 #include "style/appstyle.h"
 #include "dialogs/commanddialog.h"
-#include "formatters/reading.h"
+#include "pointtable.h"
 #include "iec60870/trafficdecoder.h"
 #include <QtWidgets>
 
 namespace {
-enum PointColumn { IOA, Name, Type, Value, Quality, Cause, Timestamp };
 
 class RowDelegate : public ItemDelegate
 {
@@ -33,10 +32,8 @@ QString now()
     return QTime::currentTime().toString("HH:mm:ss.zzz");
 }
 
-QTableWidget *table(const QStringList &headers)
+void setupTable(QTableWidget *view)
 {
-    auto *view = new QTableWidget(0, headers.size());
-    view->setHorizontalHeaderLabels(headers);
     view->setFrameShape(QFrame::NoFrame);
     view->setShowGrid(false);
     view->setItemDelegate(new RowDelegate(view));
@@ -53,20 +50,24 @@ QTableWidget *table(const QStringList &headers)
     view->setSelectionBehavior(QAbstractItemView::SelectRows);
     view->setEditTriggers(QAbstractItemView::NoEditTriggers);
     view->setWordWrap(false);
+}
+
+QTableWidget *table(const QStringList &headers)
+{
+    auto *view = new QTableWidget(0, headers.size());
+    view->setHorizontalHeaderLabels(headers);
+    setupTable(view);
     return view;
 }
 
-void writeRow(QTableWidget *view, int row, const QStringList &fields, int editableColumn = -1)
+void writeRow(QTableWidget *view, int row, const QStringList &fields)
 {
     if (row == view->rowCount())
         view->insertRow(row);
     for (int i = 0; i < fields.size(); ++i) {
-        if (i == editableColumn && view->item(row, i))
-            continue;
         if (!view->item(row, i)) {
             auto *cell = new QTableWidgetItem;
-            if (i != editableColumn)
-                cell->setFlags(cell->flags() & ~Qt::ItemIsEditable);
+            cell->setFlags(cell->flags() & ~Qt::ItemIsEditable);
             view->setItem(row, i, cell);
         }
         view->item(row, i)->setText(fields[i]);
@@ -94,36 +95,16 @@ ConnectionView::ConnectionView()
     auto *filters = new QHBoxLayout;
     filters->setContentsMargins(10, 9, 10, 9);
     filters->setSpacing(10);
-    _search = new QLineEdit;
-    _search->setObjectName("pointSearch");
-    _search->setMaximumWidth(400);
-    _search->setPlaceholderText("Search points (name, IOA)…");
-    _search->setClearButtonEnabled(true);
-    _search->addAction(AppIcons::icon("search"), QLineEdit::LeadingPosition);
-    _types = new QComboBox;
-    _types->setMaximumWidth(170);
-    _types->addItem("All types");
-    filters->addWidget(_search, 2);
-    filters->addWidget(new QLabel("Type:"));
-    filters->addWidget(_types, 1);
-    filters->addStretch(2);
     layout->addLayout(filters);
-    _points = table({"IOA", "Name", "Type", "Value", "Quality", "COT", "Timestamp"});
-    _points->setObjectName("points");
+    _points = new PointTable(filters);
+    setupTable(_points);
     _points->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
-    _points->setColumnWidth(IOA, 78);
-    _points->setColumnWidth(Name, 200);
-    _points->setColumnWidth(Type, 128);
-    _points->setColumnWidth(Value, 120);
-    _points->setColumnWidth(Quality, 112);
-    _points->setColumnWidth(Cause, 145);
-    _points->setColumnWidth(Timestamp, 180);
-    connect(_points, &QTableWidget::itemChanged, this, [this](QTableWidgetItem *item) {
-        if (item->column() == Name && _points->item(item->row(), Timestamp)) {
-            filterRow(item->row());
-            emit configurationChanged();
-        }
-    });
+    connect(_points, &PointTable::configurationChanged, this, &ConnectionView::configurationChanged);
+    connect(_points, &PointTable::message, this, &ConnectionView::message);
+    connect(_points, &PointTable::pointReceived, this, [this](quint16 ca) { station(ca); });
+    connect(_points, &PointTable::readRequested, this, [this] { if (canRequest()) request(Request::Read); });
+    connect(_points, &PointTable::commandRequested, this, [this] { if (canRequest()) sendCommand(); });
+    connect(this, &ConnectionView::statusChanged, this, [this] { _points->setRequestEnabled(canRequest()); });
     layout->addWidget(_points);
     _logs = new QTabWidget(this);
     _logs->setDocumentMode(true);
@@ -143,9 +124,6 @@ ConnectionView::ConnectionView()
     _events->setObjectName("events");
     _trafficActions = new LogActions(_traffic, _logs, true);
     _eventActions = new LogActions(_events, _logs, false);
-    connect(_search, &QLineEdit::textChanged, this, &ConnectionView::filter);
-    connect(_types, &QComboBox::currentIndexChanged, this, &ConnectionView::filter);
-
     connect(&_connection, &ConnectionController::busyChanged, this, [this](bool busy) {
         if (!busy) {
             _runningPoll = 0;
@@ -180,6 +158,7 @@ void ConnectionView::attach(QTreeWidgetItem *root, const SessionConnection &conn
     _settings = connection.settings;
     _root->setText(0, _settings.displayName());
     _ca = _settings.ca;
+    _points->selectStation(_ca, _settings.maxIoa());
     qDeleteAll(_timers);
     _timers.clear();
     _polling.clear();
@@ -225,17 +204,9 @@ QTreeWidgetItem *ConnectionView::mergeStations(const SessionConnection &entry)
             emit configurationChanged();
         }
     }
-    const QSignalBlocker blocker(_points);
-    for (auto [address, name] : entry.names.asKeyValueRange()) {
-        const auto [ca, ioa] = address;
-        const int row = pointRow(ca, ioa);
-        auto *cell = _points->item(row, Name);
-        if (cell->text().isEmpty())
-            cell->setText(name);
-        else if (cell->text() != name)
-            logEvent(QString("Kept existing name for CA %1, IOA %2").arg(ca).arg(ioa));
-        filterRow(row);
-    }
+    for (const auto &key : entry.points.keys())
+        station(key.first);
+    _points->merge(entry);
     _root->setExpanded(true);
     return selected;
 }
@@ -253,12 +224,8 @@ void ConnectionView::applySettings(const ConnectionSettings &settings)
     entry.settings = settings;
     const auto previous = targetName(_settings.ca);
 
-    // Keep names at their original CA/IOA, never reuse live values for a new endpoint.
-    _points->setRowCount(0);
-    _rows.clear();
-    _types->clear();
-    _types->addItem("All types");
-    _search->clear();
+    // Restore configured points without carrying readings to a different endpoint.
+    _points->resetPoints();
     _counts.clear();
     _stations.clear();
     qDeleteAll(_root->takeChildren());
@@ -274,13 +241,7 @@ void ConnectionView::applySettings(const ConnectionSettings &settings)
 SessionConnection ConnectionView::snapshot() const
 {
     SessionConnection result{_id, _settings, {}, _configuredStations, _removedStations, _polling};
-    for (int row = 0; row < _points->rowCount(); ++row) {
-        const auto name = _points->item(row, Name)->text();
-        if (!name.isEmpty()) {
-            const auto *cell = _points->item(row, IOA);
-            result.names.insert({cell->data(Qt::UserRole).value<quint16>(), cell->text().toUInt()}, name);
-        }
-    }
+    _points->save(result);
     return result;
 }
 
@@ -298,8 +259,7 @@ void ConnectionView::selectStation(quint16 ca)
     if (_ca == ca)
         return;
     _ca = ca;
-    _points->clearSelection();
-    filter();
+    _points->selectStation(ca, _settings.maxIoa());
 }
 
 int ConnectionView::nextStationAddress() const
@@ -318,40 +278,6 @@ void ConnectionView::setStationName(quint16 ca, const QString &name)
         _configuredStations.insert(ca, name);
     const auto label = name.isEmpty() ? QStringLiteral("Station") : name;
     _stations.value(ca)->setText(0, QString("%1 (CA %2)").arg(label).arg(ca));
-}
-
-void ConnectionView::clearStationPoints(quint16 ca, quint16 newCa)
-{
-    const QSignalBlocker blocker(_points);
-    _points->clearSelection();
-    for (int row = _points->rowCount() - 1; row >= 0; --row) {
-        auto *cell = _points->item(row, IOA);
-        if (cell->data(Qt::UserRole).toUInt() != ca)
-            continue;
-        if (!newCa || _points->item(row, Name)->text().isEmpty()) {
-            _points->removeRow(row);
-            continue;
-        }
-        cell->setData(Qt::UserRole, newCa);
-        writeRow(_points, row, {cell->text(), {}, {}, {}, "No data", {}, {}}, Name);
-        _points->item(row, Quality)->setIcon({});
-    }
-
-    // Removing rows shifts the indices of other stations sharing this table.
-    _rows.clear();
-    const auto type = _types->currentText();
-    const QSignalBlocker typeBlocker(_types);
-    _types->clear();
-    _types->addItem("All types");
-    for (int row = 0; row < _points->rowCount(); ++row) {
-        const auto *cell = _points->item(row, IOA);
-        _rows.insert((cell->data(Qt::UserRole).toULongLong() << 32) | cell->text().toUInt(), row);
-        const auto value = _points->item(row, Type)->text();
-        if (!value.isEmpty() && _types->findText(value) < 0)
-            _types->addItem(value);
-    }
-    _types->setCurrentText(type);
-    filter();
 }
 
 void ConnectionView::addStation()
@@ -443,7 +369,8 @@ void ConnectionView::configureStation(quint16 oldCa)
         if (_settings.ca == oldCa)
             _settings.ca = ca;
         _ca = ca;
-        clearStationPoints(oldCa, ca);
+        _points->changeStation(oldCa, ca);
+        _points->selectStation(ca, _settings.maxIoa());
     }
     setStationName(ca, label);
     configurePoll(ca, poll);
@@ -460,7 +387,7 @@ void ConnectionView::removeStation()
     QMessageBox prompt(QMessageBox::Question, "Remove station", "Remove " + previous + "?",
                        QMessageBox::Cancel, this);
     prompt.setTextFormat(Qt::PlainText);
-    prompt.setInformativeText("This removes the station and its point names. Other stations are unaffected.");
+    prompt.setInformativeText("This removes the station and its point settings. Other stations are unaffected.");
     auto *remove = prompt.addButton("Remove", QMessageBox::DestructiveRole);
     prompt.setDefaultButton(QMessageBox::Cancel);
     prompt.exec();
@@ -479,7 +406,8 @@ void ConnectionView::removeStation()
         tree->setCurrentItem(_stations.value(_settings.ca, _root));
     }
     _ca = _settings.ca;
-    clearStationPoints(ca);
+    _points->changeStation(ca, 0);
+    _points->selectStation(_ca, _settings.maxIoa());
     logEvent("Removed station " + previous);
     emit configurationChanged();
     emit statusChanged();
@@ -548,8 +476,8 @@ void ConnectionView::request(Request type)
         dialog.setInputMode(QInputDialog::IntInput);
         dialog.setIntRange(1, _settings.maxIoa());
         const int row = _points->currentRow();
-        if (row >= 0 && !_points->isRowHidden(row) && _points->item(row, IOA)->isSelected())
-            dialog.setIntValue(_points->item(row, IOA)->text().toInt());
+        if (row >= 0 && !_points->isRowHidden(row) && _points->item(row, PointTable::IOA)->isSelected())
+            dialog.setIntValue(_points->item(row, PointTable::IOA)->text().toInt());
     } else {
         QStringList groups;
         if (counters)
@@ -614,9 +542,9 @@ void ConnectionView::sendCommand()
 {
     const auto ca = _ca;
     const int row = _points->currentRow();
-    const bool selected = row >= 0 && !_points->isRowHidden(row) && _points->item(row, IOA)->isSelected();
-    const auto ioa = selected ? _points->item(row, IOA)->text().toUInt() : 0;
-    const bool doublePoint = selected && _points->item(row, Type)->text().startsWith("M_DP_");
+    const bool selected = row >= 0 && !_points->isRowHidden(row) && _points->item(row, PointTable::IOA)->isSelected();
+    const auto ioa = selected ? _points->item(row, PointTable::IOA)->text().toUInt() : 0;
+    const bool doublePoint = selected && _points->item(row, PointTable::Type)->text().startsWith("M_DP_");
     CommandDialog dialog(targetName(ca), ioa, doublePoint, this, _settings.maxIoa());
     connect(&_connection, &ConnectionController::readyChanged, &dialog, &QDialog::reject);
     if (dialog.exec() == QDialog::Accepted && !_connection.sendCommand(ca, dialog.command()))
@@ -634,16 +562,8 @@ void ConnectionView::updateIcon()
 
 void ConnectionView::setReady(bool active)
 {
-    if (_ready && !active) {
-        const auto icon = AppIcons::statusDot(StatusKind::Inactive);
-        for (int row = 0; row < _points->rowCount(); ++row) {
-            if (_points->item(row, Timestamp)->text().isEmpty())
-                continue;
-            auto *quality = _points->item(row, Quality);
-            quality->setText("Stale");
-            quality->setIcon(icon);
-        }
-    }
+    if (_ready && !active)
+        _points->markStale();
     if (active != _ready) {
         _ready = active;
         _queue.clear();
@@ -695,6 +615,7 @@ QTreeWidgetItem *ConnectionView::station(quint16 ca)
     if (!_settings.ca) {
         _settings.ca = ca;
         _ca = ca;
+        _points->selectStation(ca, _settings.maxIoa());
         emit statusChanged();
     }
     if (!_stations.contains(ca)) {
@@ -707,54 +628,11 @@ QTreeWidgetItem *ConnectionView::station(quint16 ca)
     return _stations.value(ca);
 }
 
-int ConnectionView::pointRow(quint16 ca, quint32 ioa)
-{
-    const quint64 key = (quint64(ca) << 32) | ioa;
-    const auto found = _rows.constFind(key);
-    if (found != _rows.cend())
-        return found.value();
-    station(ca);
-    const int row = _points->rowCount();
-    _rows.insert(key, row);
-    writeRow(_points, row, {QString::number(ioa), {}, {}, {}, "No data", {}, {}}, Name);
-    _points->item(row, IOA)->setData(Qt::UserRole, ca);
-    return row;
-}
-
 void ConnectionView::receive(const QIecAsdu &a)
 {
     if (a.cause.test || a.cause.negative || !a.commonAddress || a.commonAddress > _settings.maxCa())
         return;
     if (_removedStations.contains(a.commonAddress))
         return;
-    const auto type = QIec::toString(a.type());
-    for (const auto &object : a.objects) {
-        const auto point = reading(object);
-        if (point.value.isEmpty())
-            continue;
-        if (_types->findText(type) < 0)
-            _types->addItem(type);
-        const int row = pointRow(a.commonAddress, object.address);
-        writeRow(_points, row, {QString::number(object.address), QString(), type, point.value, point.status,
-                                QIec::toString(a.cause.value()), timeTag(object)}, Name);
-        const auto kind = point.status == "Good" ? StatusKind::Good : StatusKind::Warning;
-        _points->item(row, Quality)->setIcon(AppIcons::statusDot(kind));
-        filterRow(row);
-    }
-}
-
-void ConnectionView::filter()
-{
-    for (int row = 0; row < _points->rowCount(); ++row)
-        filterRow(row);
-}
-
-void ConnectionView::filterRow(int row)
-{
-    auto *item = _points->item(row, IOA);
-    const auto query = _search->text();
-    const bool matches = item->text().contains(query)
-        || _points->item(row, Name)->text().contains(query, Qt::CaseInsensitive);
-    _points->setRowHidden(row, item->data(Qt::UserRole).toUInt() != _ca || !matches
-        || (_types->currentIndex() > 0 && _points->item(row, Type)->text() != _types->currentText()));
+    _points->receive(a);
 }

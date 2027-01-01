@@ -1,4 +1,6 @@
 add_library(qneutron_core STATIC
+    data/point.cpp
+    data/point.h
     data/statuskind.h
     data/sessionfile.h
     data/sessionfile.cpp

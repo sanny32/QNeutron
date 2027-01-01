@@ -1,6 +1,7 @@
 #pragma once
 
 #include "iec60870/connectionsettings.h"
+#include "point.h"
 #include <QMap>
 #include <QSet>
 
@@ -15,11 +16,12 @@ struct SessionConnection
 {
     int id = 0;
     ConnectionSettings settings;
-    QMap<QPair<quint16, quint32>, QString> names;
+    QMap<PointAddress, PointDefinition> points;
     // Secondary CAs and optional names for any configured station.
     QMap<quint16, QString> stations;
     QSet<quint16> removedStations;
     QMap<quint16, StationPoll> polling;
+    QSet<PointAddress> removedPoints;
 };
 
 namespace SessionFile {

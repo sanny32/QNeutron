@@ -315,7 +315,7 @@ void MainWindow::editConnection()
     settings.ca = view->settings().ca;
     if (settings.serial) {
         const auto snapshot = view->snapshot();
-        for (auto [key, name] : snapshot.names.asKeyValueRange()) {
+        for (const auto &key : snapshot.points.keys() + snapshot.removedPoints.values()) {
             if (key.first > settings.maxCa() || key.second > quint32(settings.maxIoa())) {
                 QMessageBox::warning(this, "Edit connection", "A saved point exceeds the selected CA or IOA size.");
                 return;
@@ -343,7 +343,7 @@ void MainWindow::editConnection()
                            QMessageBox::Cancel, this);
         prompt.setTextFormat(Qt::PlainText);
         prompt.setInformativeText("The original connection will be closed and removed, including its logs. "
-                                  "Existing point names on the destination take precedence.");
+                                  "Existing point settings on the destination take precedence.");
         auto *merge = prompt.addButton("Merge", QMessageBox::AcceptRole);
         prompt.setDefaultButton(QMessageBox::Cancel);
         prompt.exec();

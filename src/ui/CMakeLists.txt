@@ -15,9 +15,12 @@ add_library(qneutron_ui STATIC
     logactions.h
     mainwindow.cpp
     mainwindow.h
+    pointtable.cpp
+    pointtable.h
     connectionview.cpp
     connectionview.h
     dialogs/dialoglayout.h
+    dialogs/csvfiledialog.h
     dialogs/commanddialog.cpp
     dialogs/commanddialog.h
     dialogs/connectiondialog.cpp

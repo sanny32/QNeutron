@@ -157,7 +157,7 @@ int sharedConnectionTest(AppTheme &theme)
         return 9;
     auto *view = window.findChild<ConnectionView *>();
     const auto saved = view->snapshot();
-    if (saved.names.value({1, 100}) != "First" || saved.names.value({2, 100}) != "Second"
+    if (saved.points.value({1, 100}).name != "First" || saved.points.value({2, 100}).name != "Second"
         || saved.stations.value(4) != "Reserve")
         return 10;
 
@@ -177,12 +177,12 @@ int sharedConnectionTest(AppTheme &theme)
     // Legacy files used one entry per CA, even for the same TCP endpoint.
     QString error;
     settings.ca = 1;
-    SessionConnection first{1, settings, {{{1, 100}, "One"}}, {}};
+    SessionConnection first{1, settings, {{{1, 100}, {"One"}}}, {}};
     settings.ca = 2;
-    SessionConnection second{2, settings, {{{2, 100}, "Two"}}, {}};
+    SessionConnection second{2, settings, {{{2, 100}, {"Two"}}}, {}};
     if (!SessionFile::write(path, {first, second}, error) || !window.openSession(path)
         || tree->topLevelItemCount() != 1 || tree->topLevelItem(0)->childCount() != 2
-        || window.findChild<ConnectionView *>()->snapshot().names.size() != 2)
+        || window.findChild<ConnectionView *>()->snapshot().points.size() != 2)
         return 11;
     settings.ca = 3;
     settings.port = server.serverPort() == 2404 ? 2405 : 2404;

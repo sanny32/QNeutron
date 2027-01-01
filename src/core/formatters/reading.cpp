@@ -30,9 +30,10 @@ Reading reading(const QIecInformationObject &object)
             static const QStringList states{"Intermediate", "Off", "On", "Indeterminate"};
             return {states.value(int(p.value)), quality(p.quality)};
         } else if constexpr (std::is_same_v<T, QIecNormalizedValue>)
-            return {QString::number(p.rawValue / 32768.0), quality(p.quality)};
-        else if constexpr (std::is_same_v<T, QIecScaledValue> || std::is_same_v<T, QIecFloatValue>
-                           || std::is_same_v<T, QIecBitString>)
+            return {QString::number(p.rawValue / 32768.0), quality(p.quality), p.rawValue / 32768.0};
+        else if constexpr (std::is_same_v<T, QIecScaledValue> || std::is_same_v<T, QIecFloatValue>)
+            return {QString::number(p.value), quality(p.quality), double(p.value)};
+        else if constexpr (std::is_same_v<T, QIecBitString>)
             return {QString::number(p.value), quality(p.quality)};
         else if constexpr (std::is_same_v<T, QIecStepPosition>)
             return {QString::number(p.value) + (p.transient ? " (moving)" : ""), quality(p.quality)};

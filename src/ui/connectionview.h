@@ -5,8 +5,7 @@
 #include <QWidget>
 
 class LogActions;
-class QComboBox;
-class QLineEdit;
+class PointTable;
 class QTableWidget;
 class QTabWidget;
 class QTreeWidgetItem;
@@ -59,11 +58,7 @@ private:
     void logEvent(const QString &message);
     void logFrame(const QByteArray &frame, bool incoming);
     void receive(const QIecAsdu &asdu);
-    int pointRow(quint16 ca, quint32 ioa);
-    void filter();
-    void filterRow(int row);
     QTreeWidgetItem *station(quint16 ca);
-    void clearStationPoints(quint16 ca, quint16 newCa = 0);
     int nextStationAddress() const;
     void configureStation(quint16 oldCa);
     void configurePoll(quint16 ca, StationPoll poll);
@@ -79,14 +74,12 @@ private:
     bool _ready = false;
     QString _state = "Disconnected";
     QString _counts;
-    QTableWidget *_points;
+    PointTable *_points;
     QTabWidget *_logs;
     QTableWidget *_traffic;
     QTableWidget *_events;
     LogActions *_trafficActions;
     LogActions *_eventActions;
-    QLineEdit *_search;
-    QComboBox *_types;
     QMap<quint16, QString> _configuredStations;
     QSet<quint16> _removedStations;
     QMap<quint16, StationPoll> _polling;
@@ -94,5 +87,4 @@ private:
     QList<quint16> _queue;
     quint16 _runningPoll = 0;
     QHash<quint16, QTreeWidgetItem *> _stations;
-    QHash<quint64, int> _rows;
 };

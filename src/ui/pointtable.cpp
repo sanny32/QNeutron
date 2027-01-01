@@ -1,0 +1,585 @@
+#include "pointtable.h"
+#include "appicons.h"
+#include "dialogs/dialoglayout.h"
+#include "dialogs/csvfiledialog.h"
+#include "style/appstyle.h"
+#include <QtWidgets>
+#include <algorithm>
+#include <cmath>
+
+namespace {
+class ValueItem : public QTableWidgetItem
+{
+public:
+    bool operator<(const QTableWidgetItem &other) const override
+    {
+        const auto lhs = data(Qt::UserRole);
+        const auto rhs = other.data(Qt::UserRole);
+        if (lhs.isValid() != rhs.isValid())
+            return lhs.isValid();
+        return lhs.isValid() ? lhs.toDouble() < rhs.toDouble() : text() < other.text();
+    }
+};
+}
+
+PointTable::PointTable(QHBoxLayout *filters) : QTableWidget(0, 8)
+{
+    setObjectName("points");
+    setHorizontalHeaderLabels({"IOA", "Name", "Type", "Value", "Quality", "COT", "Timestamp", "Last change"});
+    setColumnWidth(IOA, 78);
+    setColumnWidth(Name, 180);
+    setColumnWidth(Type, 125);
+    setColumnWidth(Value, 115);
+    setColumnWidth(Quality, 110);
+    setColumnWidth(Cause, 135);
+    setColumnWidth(Timestamp, 170);
+    setColumnWidth(LastChange, 172);
+    _search = new QLineEdit;
+    _search->setObjectName("pointSearch");
+    _search->setMaximumWidth(400);
+    _search->setPlaceholderText("Search points (name, IOA)…");
+    _search->setClearButtonEnabled(true);
+    _search->addAction(AppIcons::icon("search"), QLineEdit::LeadingPosition);
+    filters->addWidget(_search, 2);
+    auto combo = [this, filters](QString name, QString title) {
+        auto *box = new QComboBox;
+        box->setObjectName(name);
+        box->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        box->setMinimumContentsLength(8);
+        box->setMaximumWidth(190);
+        box->addItem(title);
+        filters->addWidget(box, 1);
+        connect(box, &QComboBox::currentIndexChanged, this, &PointTable::filter);
+        return box;
+    };
+    _types = combo("pointType", "All types");
+    _qualities = combo("pointQuality", "All qualities");
+    _causes = combo("pointCause", "All COTs");
+    connect(_search, &QLineEdit::textChanged, this, &PointTable::filter);
+    auto *header = horizontalHeader();
+    header->setSectionsClickable(true);
+    header->setSortIndicator(-1, Qt::AscendingOrder);
+    connect(header, &QHeaderView::sectionClicked, this, [this, header](int) {
+        header->setSortIndicatorShown(true);
+        sortRows();
+    });
+    connect(this, &QTableWidget::itemChanged, this, [this](QTableWidgetItem *cell) {
+        if (cell->column() != Name)
+            return;
+        auto &state = _states[address(cell->row())];
+        state.definition.name = cell->text();
+        state.configured = true;
+        filterRow(cell->row());
+        if (horizontalHeader()->sortIndicatorSection() == Name)
+            sortRows();
+        emit configurationChanged();
+    });
+    _fade.setInterval(100);
+    connect(&_fade, &QTimer::timeout, this, [this] {
+        for (auto it = _flashes.begin(); it != _flashes.end();) {
+            if (!it.value().hasExpired()) {
+                ++it;
+                continue;
+            }
+            item(_states[it.key()].row(), Value)->setBackground({});
+            it = _flashes.erase(it);
+        }
+        if (_flashes.isEmpty())
+            _fade.stop();
+    });
+    setupActions();
+}
+
+PointAddress PointTable::address(int row) const
+{
+    auto *cell = item(row, IOA);
+    return {cell->data(Qt::UserRole).value<quint16>(), cell->text().toUInt()};
+}
+
+PointTable::State &PointTable::ensurePoint(PointAddress key)
+{
+    auto &state = _states[key];
+    if (state.anchor)
+        return state;
+    const QSignalBlocker blocker(this);
+    const int row = rowCount();
+    insertRow(row);
+    for (int col = 0; col < columnCount(); ++col) {
+        auto *cell = col == Value ? new ValueItem : new QTableWidgetItem;
+        if (col != Name)
+            cell->setFlags(cell->flags() & ~Qt::ItemIsEditable);
+        setItem(row, col, cell);
+    }
+    state.anchor = item(row, IOA);
+    state.anchor->setData(Qt::DisplayRole, key.second);
+    state.anchor->setData(Qt::UserRole, key.first);
+    item(row, Quality)->setText("No data");
+    return state;
+}
+
+void PointTable::display(State &state)
+{
+    const QSignalBlocker blocker(this);
+    const int row = state.row();
+    const auto &def = state.definition;
+    auto *name = item(row, Name);
+    if (name->text() != def.name)
+        name->setText(def.name);
+    item(row, Type)->setText(state.wireType.isEmpty() ? def.type : state.wireType);
+    QString text = state.reading.value;
+    QVariant numeric;
+    if (state.reading.analog) {
+        const double value = *state.reading.analog * def.scale + def.offset;
+        if (std::isfinite(value))
+            numeric = value;
+        text = QString::number(value, 'g', 10);
+    } else {
+        bool ok;
+        const double value = text.toDouble(&ok);
+        if (ok && std::isfinite(value))
+            numeric = value;
+    }
+    if (!text.isEmpty() && !def.unit.isEmpty())
+        text += " " + def.unit;
+    item(row, Value)->setData(Qt::UserRole, numeric);
+    item(row, Value)->setText(text);
+}
+
+void PointTable::erase(PointAddress key)
+{
+    _flashes.remove(key);
+    const auto state = _states.take(key);
+    if (state.anchor)
+        removeRow(state.row());
+}
+
+void PointTable::resetPoints()
+{
+    _fade.stop();
+    _flashes.clear();
+    _states.clear();
+    _removed.clear();
+    setRowCount(0);
+    _search->clear();
+    refresh();
+}
+
+void PointTable::selectStation(quint16 ca, quint32 maxIoa)
+{
+    _ca = ca;
+    _maxIoa = maxIoa;
+    clearSelection();
+    refresh();
+}
+
+void PointTable::changeStation(quint16 from, quint16 to)
+{
+    clearSelection();
+    const auto removed = _removed;
+    for (const auto &key : removed) {
+        if (key.first == from) {
+            _removed.remove(key);
+            if (to)
+                _removed.insert({to, key.second});
+        }
+    }
+    const auto keys = _states.keys();
+    for (const auto &key : keys) {
+        if (key.first != from)
+            continue;
+        if (!to || !_states.value(key).configured) {
+            erase(key);
+            continue;
+        }
+        // Keep the row in place but never carry readings across addresses.
+        _flashes.remove(key);
+        auto state = _states.take(key);
+        state.anchor->setData(Qt::UserRole, to);
+        state.wireType.clear();
+        state.reading = {};
+        const int row = state.row();
+        item(row, Value)->setBackground({});
+        item(row, Quality)->setText("No data");
+        item(row, Quality)->setIcon({});
+        item(row, Cause)->setText({});
+        item(row, Timestamp)->setText({});
+        item(row, LastChange)->setText({});
+        display(state);
+        _states.insert({to, key.second}, state);
+    }
+    refresh();
+}
+
+void PointTable::merge(const SessionConnection &entry)
+{
+    for (const auto &key : entry.removedPoints)
+        if (!_states.contains(key))
+            _removed.insert(key);
+    for (auto [key, def] : entry.points.asKeyValueRange()) {
+        auto &state = ensurePoint(key);
+        if (state.configured)
+            continue;
+        _removed.remove(key);
+        state.definition = def;
+        state.configured = true;
+        display(state);
+    }
+    refresh();
+}
+
+void PointTable::save(SessionConnection &entry) const
+{
+    for (auto [key, state] : _states.asKeyValueRange())
+        if (state.configured)
+            entry.points.insert(key, state.definition);
+    entry.removedPoints = _removed;
+}
+
+void PointTable::receive(const QIecAsdu &asdu)
+{
+    const QString type = QIec::toString(asdu.type());
+    const QString cause = QIec::toString(asdu.cause.value());
+    const int initialRows = rowCount();
+    bool received = false;
+    for (const auto &object : asdu.objects) {
+        const PointAddress key{asdu.commonAddress, object.address};
+        if (_removed.contains(key) || object.address > _maxIoa)
+            continue;
+        const auto sample = reading(object);
+        if (sample.value.isEmpty())
+            continue;
+        if (!received) {
+            emit pointReceived(asdu.commonAddress);
+            received = true;
+        }
+        auto &state = ensurePoint(key);
+        const int row = state.row();
+        const bool first = state.wireType.isEmpty();
+        const bool changed = state.reading.analog != sample.analog || state.reading.value != sample.value;
+        state.wireType = type;
+        state.reading = sample;
+        display(state);
+        const auto kind = sample.status == "Good" ? StatusKind::Good : StatusKind::Warning;
+        item(row, Quality)->setText(sample.status);
+        item(row, Quality)->setIcon(AppIcons::statusDot(kind));
+        item(row, Cause)->setText(cause);
+        item(row, Timestamp)->setText(timeTag(object));
+        if (first || changed)
+            item(row, LastChange)->setText(QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm:ss.zzz"));
+        if (!first && changed) {
+            item(row, Value)->setBackground(QColor(246, 180, 34, 86));
+            _flashes.insert(key, QDeadlineTimer(1500));
+            if (!_fade.isActive())
+                _fade.start();
+        }
+        if (key.first == _ca) {
+            for (auto [box, text] : {qMakePair(_types, type), qMakePair(_qualities, sample.status), qMakePair(_causes, cause)})
+                if (box->findText(text) < 0)
+                    box->addItem(text);
+        }
+        filterRow(row);
+    }
+    const int sorted = horizontalHeader()->sortIndicatorSection();
+    if (received && sorted >= 0 && (initialRows != rowCount() || sorted > Name))
+        sortRows();
+}
+
+void PointTable::markStale()
+{
+    for (int row = 0; row < rowCount(); ++row) {
+        if (item(row, Timestamp)->text().isEmpty())
+            continue;
+        item(row, Quality)->setText("Stale");
+        item(row, Quality)->setIcon(AppIcons::statusDot(StatusKind::Inactive));
+    }
+    refresh();
+}
+
+void PointTable::refresh()
+{
+    auto rebuild = [this](QComboBox *box, int column) {
+        const QSignalBlocker block(box);
+        const auto current = box->currentText();
+        const auto title = box->itemText(0);
+        box->clear();
+        box->addItem(title);
+        for (int row = 0; row < rowCount(); ++row) {
+            const auto text = item(row, column)->text();
+            if (address(row).first == _ca && !text.isEmpty() && box->findText(text) < 0)
+                box->addItem(text);
+        }
+        box->setCurrentText(current);
+    };
+    rebuild(_types, Type);
+    rebuild(_qualities, Quality);
+    rebuild(_causes, Cause);
+    sortRows();
+}
+
+void PointTable::sortRows()
+{
+    auto *header = horizontalHeader();
+    if (header->sortIndicatorSection() >= 0)
+        sortItems(header->sortIndicatorSection(), header->sortIndicatorOrder());
+    filter();
+}
+
+void PointTable::filter()
+{
+    for (int row = 0; row < rowCount(); ++row)
+        filterRow(row);
+}
+
+void PointTable::filterRow(int row)
+{
+    const auto query = _search->text();
+    const bool matches = item(row, IOA)->text().contains(query)
+        || item(row, Name)->text().contains(query, Qt::CaseInsensitive);
+    setRowHidden(row, address(row).first != _ca || !matches
+        || (_types->currentIndex() > 0 && item(row, Type)->text() != _types->currentText())
+        || (_qualities->currentIndex() > 0 && item(row, Quality)->text() != _qualities->currentText())
+        || (_causes->currentIndex() > 0 && item(row, Cause)->text() != _causes->currentText()));
+}
+
+QList<PointAddress> PointTable::selection() const
+{
+    auto indexes = selectionModel()->selectedRows();
+    std::sort(indexes.begin(), indexes.end());
+    QList<PointAddress> result;
+    for (const auto &index : indexes)
+        if (!isRowHidden(index.row()) && address(index.row()).first == _ca)
+            result.append(address(index.row()));
+    return result;
+}
+
+void PointTable::setRequestEnabled(bool enabled)
+{
+    _canRequest = enabled;
+}
+
+void PointTable::setupActions()
+{
+    auto add = [this](QString text, QString name, auto slot) {
+        auto *action = addAction(text, this, slot);
+        action->setObjectName(name);
+        return action;
+    };
+    auto *create = add("Add point…", "addPoint", [this] { editPoint(true); });
+    auto *edit = add("Edit point…", "editPoint", [this] { editPoint(false); });
+    auto *remove = add("Remove points…", "removePoints", &PointTable::removePoints);
+    auto *copy = add("Copy rows", "copyPoints", &PointTable::copyRows);
+    copy->setShortcut(QKeySequence::Copy);
+    copy->setShortcutContext(Qt::WidgetShortcut);
+    _read = add("Read point…", "readSelectedPoint", &PointTable::readRequested);
+    _command = add("Send command…", "commandSelectedPoint", &PointTable::commandRequested);
+    auto *load = add("Import CSV…", "importPoints", &PointTable::importCsv);
+    auto *save = add("Export CSV…", "exportPoints", &PointTable::exportCsv);
+    setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(this, &QTableWidget::customContextMenuRequested, this, [=](QPoint pos) {
+        const auto index = indexAt(pos);
+        if (index.isValid() && !selectionModel()->isSelected(index))
+            setCurrentIndex(index);
+        const auto selected = selection();
+        if (selected.size() == 1)
+            selectionModel()->setCurrentIndex(model()->index(_states[selected.first()].row(), IOA), QItemSelectionModel::NoUpdate);
+        QMenu menu(this);
+        if (_ca) {
+            menu.addAction(create);
+            menu.addAction(edit);
+            edit->setEnabled(selected.size() == 1);
+            remove->setText(selected.size() == 1 ? "Remove point…" : "Remove points…");
+            menu.addAction(remove);
+            remove->setEnabled(!selected.isEmpty());
+            menu.addSeparator();
+            menu.addActions({_read, _command});
+            _read->setEnabled(_canRequest && selected.size() == 1 && selected.first().second != 0);
+            _command->setEnabled(_read->isEnabled());
+            menu.addSeparator();
+            if (!selected.isEmpty())
+                menu.addAction(copy);
+            menu.addActions({load, save});
+            menu.exec(viewport()->mapToGlobal(pos));
+        }
+    });
+}
+
+void PointTable::editPoint(bool create)
+{
+    const auto selected = selection();
+    if (!_ca || (!create && selected.size() != 1))
+        return;
+    const auto ca = _ca;
+    const auto old = create ? PointAddress{} : selected.first();
+    const auto original = _states.value(old).definition;
+    QDialog dialog(this);
+    dialog.setWindowTitle(create ? "Add point" : "Edit point");
+    dialog.setMinimumWidth(360);
+    auto *form = new QFormLayout;
+    auto *ioa = new QSpinBox;
+    ioa->setObjectName("pointIoa");
+    ioa->setRange(0, _maxIoa);
+    quint32 next = 1;
+    while (create && next < _maxIoa && _states.contains({ca, next}))
+        ++next;
+    ioa->setValue(create ? next : old.second);
+    form->addRow("IOA", ioa);
+    auto *name = new QLineEdit(original.name);
+    name->setObjectName("pointName");
+    form->addRow("Name", name);
+    auto *type = new QComboBox;
+    type->setObjectName("pointType");
+    type->addItem("Automatic");
+    type->addItems(PointDefinition::types());
+    if (!original.type.isEmpty())
+        type->setCurrentText(original.type);
+    form->addRow("Type", type);
+    auto *unit = new QLineEdit(original.unit);
+    unit->setObjectName("pointUnit");
+    form->addRow("Unit", unit);
+    auto decimal = [form](QString label, QString id, double value) {
+        auto *input = new QLineEdit(QString::number(value, 'g', 17));
+        input->setObjectName(id);
+        form->addRow(label, input);
+        return input;
+    };
+    auto *scale = decimal("Scale", "pointScale", original.scale);
+    auto *offset = decimal("Offset", "pointOffset", original.offset);
+    form->addRow(new QLabel("Analog value = received value × scale + offset"));
+    auto *warning = new QLabel;
+    form->addRow(warning);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    buttons->button(QDialogButtonBox::Ok)->setProperty(AppStyle::accentProperty, "primary");
+    DialogLayout::setup(&dialog, form, buttons);
+    PointDefinition definition;
+    auto validate = [=, &definition] {
+        bool validScale, validOffset;
+        definition.scale = scale->text().trimmed().replace(',', '.').toDouble(&validScale);
+        definition.offset = offset->text().trimmed().replace(',', '.').toDouble(&validOffset);
+        const PointAddress key{ca, ioa->value()};
+        QString error;
+        if (key != old && _states.contains(key))
+            error = "This IOA is already in use.";
+        else if (!validScale || !validOffset || !definition.valid())
+            error = "Enter a valid scale and offset.";
+        warning->setText(error);
+        warning->setVisible(!error.isEmpty());
+        buttons->button(QDialogButtonBox::Ok)->setEnabled(error.isEmpty());
+    };
+    connect(ioa, &QSpinBox::valueChanged, &dialog, validate);
+    connect(scale, &QLineEdit::textChanged, &dialog, validate);
+    connect(offset, &QLineEdit::textChanged, &dialog, validate);
+    connect(model(), &QAbstractItemModel::rowsInserted, &dialog, validate, Qt::QueuedConnection);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    validate();
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    const PointAddress key{ca, ioa->value()};
+    if (key != old && _states.contains(key))
+        return;
+    definition.name = name->text().trimmed();
+    definition.unit = unit->text().trimmed();
+    if (type->currentIndex())
+        definition.type = type->currentText();
+    if (!create && key != old) {
+        erase(old);
+        _removed.insert(old);
+    }
+    _removed.remove(key);
+    auto &state = ensurePoint(key);
+    state.configured = true;
+    state.definition = definition;
+    display(state);
+    refresh();
+    if (!isRowHidden(state.row()))
+        selectRow(state.row());
+    emit configurationChanged();
+}
+
+void PointTable::removePoints()
+{
+    const auto keys = selection();
+    if (keys.isEmpty())
+        return;
+    const auto text = (keys.size() == 1
+        ? QString("Remove IOA %1 from CA %2?").arg(keys.first().second).arg(_ca)
+        : QString("Remove %1 selected points from CA %2?").arg(keys.size()).arg(_ca))
+        + "\nIncoming updates will be ignored until the points are added or imported again.";
+    if (QMessageBox::question(this, "Remove points", text, QMessageBox::Yes | QMessageBox::Cancel,
+                              QMessageBox::Cancel) != QMessageBox::Yes)
+        return;
+    for (auto it = keys.crbegin(); it != keys.crend(); ++it) {
+        erase(*it);
+        _removed.insert(*it);
+    }
+    refresh();
+    emit configurationChanged();
+}
+
+void PointTable::copyRows()
+{
+    QStringList lines;
+    for (const auto &key : selection()) {
+        const int row = _states.value(key).row();
+        QStringList fields;
+        for (int col = 0; col < columnCount(); ++col)
+            fields.append(item(row, col)->text());
+        lines.append(fields.join('\t'));
+    }
+    if (!lines.isEmpty())
+        QApplication::clipboard()->setText(lines.join('\n'));
+}
+
+void PointTable::importCsv()
+{
+    if (!_ca)
+        return;
+    const auto path = QFileDialog::getOpenFileName(this, "Import points", {}, "CSV files (*.csv)");
+    if (path.isEmpty())
+        return;
+    PointCsv::Points points;
+    QString error;
+    if (!PointCsv::read(path, _maxIoa, points, error)) {
+        QMessageBox::warning(this, "Import points", error);
+        return;
+    }
+    const auto question = QString("Import %1 points into CA %2?\nMatching IOAs will have their settings replaced.")
+                              .arg(points.size()).arg(_ca);
+    if (QMessageBox::question(this, "Import points", question, QMessageBox::Yes | QMessageBox::Cancel,
+                              QMessageBox::Cancel) != QMessageBox::Yes)
+        return;
+    for (auto [ioa, def] : points.asKeyValueRange()) {
+        const PointAddress key{_ca, ioa};
+        _removed.remove(key);
+        auto &state = ensurePoint(key);
+        state.definition = def;
+        state.configured = true;
+        display(state);
+    }
+    refresh();
+    emit configurationChanged();
+    emit message(QString("Imported %1 points · CA %2").arg(points.size()).arg(_ca));
+}
+
+void PointTable::exportCsv()
+{
+    PointCsv::Points points;
+    for (auto [key, state] : _states.asKeyValueRange()) {
+        if (key.first != _ca)
+            continue;
+        auto def = state.definition;
+        if (def.type.isEmpty())
+            def.type = state.wireType;
+        points.insert(key.second, def);
+    }
+    if (points.isEmpty()) {
+        emit message("No points to export");
+        return;
+    }
+    const auto path = chooseCsvPath(this, "Export points", QString("points_CA%1.csv").arg(_ca));
+    if (path.isEmpty())
+        return;
+    QString error;
+    if (!PointCsv::write(path, points, error))
+        QMessageBox::warning(this, "Export points", error);
+}
