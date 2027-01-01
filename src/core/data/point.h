@@ -13,6 +13,9 @@ struct PointDefinition
     QString unit;
     double scale = 1;
     double offset = 0;
+    static constexpr int AutoDecimals = -1;
+    static constexpr int MaxDecimals = 10;
+    int decimals = AutoDecimals;
 
     static QStringList types();
     bool valid() const;

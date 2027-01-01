@@ -18,6 +18,62 @@ void receive(ConnectionView *view, quint16 ca, quint32 ioa, float value, bool in
     view->findChild<ConnectionController *>()->asduReceived(data);
 }
 
+void editSelected(PointTable *table, std::function<void(QDialog *, QPushButton *)> edit)
+{
+    QTimer::singleShot(0, [edit] {
+        auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        QAction *action = nullptr;
+        if (menu) {
+            for (auto *entry : menu->actions()) {
+                if (entry->objectName() == "editPoint")
+                    action = entry;
+                if (entry->text() == "Decimal places")
+                    qFatal("Unexpected precision submenu");
+            }
+        }
+        if (!action || !action->isEnabled() || action->text() != "Edit points…")
+            qFatal("Missing batch edit action");
+        menu->close();
+        QTimer::singleShot(0, [edit] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!dialog || dialog->windowTitle() != "Edit points (2)")
+                qFatal("Expected batch editor");
+            auto *ok = dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
+            if (ok->isEnabled())
+                qFatal("No fields selected");
+            for (const QString id : {"pointUnit", "pointScale", "pointOffset", "pointDecimals"}) {
+                auto *check = dialog->findChild<QCheckBox *>(id + "Check");
+                auto *field = dialog->findChild<QWidget *>(id);
+                if (qAbs(check->geometry().center().y() - field->geometry().center().y()) > 1)
+                    qFatal("Misaligned batch editor row: %s", qPrintable(id));
+            }
+            edit(dialog, ok);
+        });
+        action->trigger();
+    });
+    table->customContextMenuRequested(table->visualItemRect(table->selectedItems().first()).center());
+}
+
+void chooseDecimals(PointTable *table, const QString &checked, const QString &choice)
+{
+    editSelected(table, [=](QDialog *dialog, QPushButton *ok) {
+        auto *box = dialog->findChild<QComboBox *>("pointDecimals");
+        if (box->isEnabled() || box->currentText() != checked)
+            qFatal("Unexpected precision");
+        dialog->findChild<QCheckBox *>("pointDecimalsCheck")->click();
+        if (!box->isEnabled() || (checked.isEmpty() && ok->isEnabled()))
+            qFatal("Missing precision validation");
+        if (choice.isEmpty()) {
+            dialog->reject();
+            return;
+        }
+        box->setCurrentText(choice);
+        if (!ok->isEnabled())
+            qFatal("Cannot apply precision");
+        ok->click();
+    });
+}
+
 void clickHeader(PointTable *table, int column)
 {
     auto *header = table->horizontalHeader();
@@ -43,11 +99,12 @@ void answerYes()
 bool csvTest(const QString &path)
 {
     PointCsv::Points source, loaded;
-    source.insert(12, {"Ток, \"Ввод\"\nЛиния", "M_ME_NC_1", "А", 0.125, -2});
+    source.insert(12, {"Ток, \"Ввод\"\nЛиния", "M_ME_NC_1", "А", 0.125, -2, 3});
     source.insert(13, {"", "", "", 1, 0});
     QString error;
     if (!PointCsv::write(path, source, error) || !PointCsv::read(path, 255, loaded, error)
         || loaded.size() != 2 || loaded[12].name != source[12].name || loaded[12].scale != 0.125
+        || loaded[12].decimals != 3 || loaded[13].decimals != PointDefinition::AutoDecimals
         || loaded[12].unit != "А" || loaded[12].offset != -2 || loaded[12].type != "M_ME_NC_1")
         return false;
     auto parse = [&](QByteArray data) {
@@ -59,6 +116,8 @@ bool csvTest(const QString &path)
     };
     return parse("IOA;Name\r\n100;Pressure\r\n")
         && !parse("IOA,Name\n1,A\n1,B\n") && !parse("IOA,Name\n256,A\n")
+        && loaded[100].decimals == PointDefinition::AutoDecimals
+        && !parse("IOA,Name,Decimals\n1,A,11\n") && !parse("IOA,Name,Decimals\n1,A,1.5\n")
         && !parse("IOA,Name,Scale\n1,A,NaN\n") && !parse("IOA,Name\n1,\"bad")
         && !parse("IOA,Name,Type\n1,A,INVALID\n") && loaded.size() == 1 && loaded[100].name == "Pressure";
 }
@@ -85,7 +144,14 @@ int main(int argc, char **argv)
         auto *dialog = QApplication::activeModalWidget();
         dialog->findChild<QSpinBox *>("pointIoa")->setValue(100);
         dialog->findChild<QLineEdit *>("pointName")->setText("Pressure");
-        dialog->findChild<QComboBox *>("pointType")->setCurrentText("M_ME_NC_1");
+        auto *type = dialog->findChild<QComboBox *>("pointType");
+        auto *decimals = dialog->findChild<QSpinBox *>("pointDecimals");
+        type->setCurrentText("M_SP_NA_1");
+        if (decimals->isEnabled())
+            qFatal("Digital point precision enabled");
+        type->setCurrentText("M_ME_NC_1");
+        if (!decimals->isEnabled() || decimals->value() != PointDefinition::AutoDecimals)
+            qFatal("Expected automatic analog precision");
         dialog->findChild<QLineEdit *>("pointScale")->setText("2.5");
         dialog->findChild<QLineEdit *>("pointOffset")->setText("-1");
         dialog->findChild<QLineEdit *>("pointUnit")->setText("bar");
@@ -148,10 +214,14 @@ int main(int argc, char **argv)
             qFatal("Duplicate IOA accepted");
         ioa->setValue(100);
         dialog->findChild<QLineEdit *>("pointScale")->setText("10");
+        dialog->findChild<QSpinBox *>("pointDecimals")->setValue(2);
         ok->click();
     });
-    action("editPoint")->trigger();
-    if (!window.isWindowModified() || cell(1, 3) != "19 bar")
+    if (table->editTriggers().testFlag(QAbstractItemView::DoubleClicked))
+        return 26;
+    table->selectAll();
+    table->cellDoubleClicked(0, PointTable::Name);
+    if (!window.isWindowModified() || cell(1, 3) != "19.00 bar")
         return 15;
     table->selectRow(0);
     answerYes();
@@ -162,8 +232,9 @@ int main(int argc, char **argv)
     view = window.findChild<ConnectionView *>();
     table = view->findChild<PointTable *>();
     receive(view, 1, 2, 20);
-    receive(view, 1, 100, 3);
-    if (table->rowCount() != 1 || cell(0, 3) != "29 bar" || window.isWindowModified())
+    receive(view, 1, 100, 3.03125f);
+    if (table->rowCount() != 1 || cell(0, 3) != "29.31 bar"
+        || table->item(0, 3)->data(Qt::UserRole).toDouble() != 29.3125 || window.isWindowModified())
         return 17;
     // Export ignores UI filters and never includes another station's points.
     receive(view, 2, 200, 30);
@@ -194,7 +265,8 @@ int main(int argc, char **argv)
     action("exportPoints")->trigger();
     PointCsv::Points exported;
     QString error;
-    if (!PointCsv::read(csv, 65535, exported, error) || exported.size() != 1 || exported[100].scale != 10)
+    if (!PointCsv::read(csv, 65535, exported, error) || exported.size() != 1 || exported[100].scale != 10
+        || exported[100].decimals != 2)
         return 18;
 
     QFile active(dir.filePath("recording.csv"), &window);
@@ -209,6 +281,7 @@ int main(int argc, char **argv)
 
     search->clear();
     exported[100].scale = 2;
+    exported[100].decimals = 0;
     exported.insert(2, {"Reset", "M_SP_NA_1"});
     if (!PointCsv::write(csv, exported, error))
         return 19;
@@ -243,5 +316,56 @@ int main(int argc, char **argv)
     if (table->rowCount() != 3 || cell(2, 0) != "101" || !cell(2, 3).isEmpty()
         || !cell(2, PointTable::LastChange).isEmpty() || cell(2, 4) != "No data")
         return 23;
+
+    // A configured analog point without data, a discovered analog point and a digital point.
+    receive(view, 1, 150, 1.25f);
+    table->selectAll();
+    int edits = 0;
+    QObject::connect(table, &PointTable::configurationChanged, &app, [&] { ++edits; });
+    chooseDecimals(table, {}, {});
+    if (edits)
+        return 27;
+    chooseDecimals(table, {}, "3");
+    const auto points = view->snapshot().points;
+    auto value = [table](int ioa) {
+        for (int row = 0; row < table->rowCount(); ++row)
+            if (!table->isRowHidden(row) && table->item(row, PointTable::IOA)->text().toInt() == ioa)
+                return table->item(row, PointTable::Value)->text();
+        return QString();
+    };
+    if (edits != 1 || points.value({1, 101}).decimals != 3 || points.value({1, 150}).decimals != 3
+        || points.value({1, 2}).decimals != PointDefinition::AutoDecimals || points.contains({2, 200})
+        || value(150) != "1.250" || value(2) != "On")
+        return 28;
+    receive(view, 1, 101, 4);
+    if (value(101) != "7.000 bar" || !window.saveSession(path))
+        return 29;
+    chooseDecimals(table, "3", "3");
+    if (edits != 1 || window.isWindowModified())
+        return 30;
+    chooseDecimals(table, "3", "Auto");
+    if (edits != 2 || value(101) != "7 bar" || value(150) != "1.25")
+        return 31;
+    editSelected(table, [](QDialog *dialog, QPushButton *ok) {
+        for (auto id : {"pointUnitCheck", "pointScaleCheck", "pointOffsetCheck"})
+            dialog->findChild<QCheckBox *>(id)->click();
+        auto *scale = dialog->findChild<QLineEdit *>("pointScale");
+        dialog->findChild<QLineEdit *>("pointUnit")->setText("kPa");
+        dialog->findChild<QLineEdit *>("pointOffset")->setText("1");
+        scale->setText("NaN");
+        if (ok->isEnabled())
+            qFatal("Invalid scale accepted");
+        scale->setText("1,5");
+        if (!ok->isEnabled())
+            qFatal("Cannot apply common settings");
+        ok->click();
+    });
+    if (edits != 3 || value(101) != "7 kPa" || value(150) != "2.875 kPa" || value(2) != "On")
+        return 34;
+    SessionFile::Connections saved;
+    if (!SessionFile::read(path, saved, error) || saved.size() != 1)
+        return 32;
+    if (saved.first().points.value({1, 150}).decimals != 3)
+        return 33;
     return 0;
 }

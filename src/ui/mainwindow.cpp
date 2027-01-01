@@ -202,6 +202,14 @@ MainWindow::MainWindow(AppTheme &theme)
     layout->addWidget(_points);
     top->addWidget(panel);
     top->setSizes({290, 990});
+    _tree->setExpandsOnDoubleClick(false);
+    connect(_tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *item) {
+        _tree->setCurrentItem(item);
+        if (item->parent())
+            _current->editStation();
+        else
+            editConnection();
+    });
     _tree->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(_tree, &QTreeWidget::customContextMenuRequested, this, [this, add](const QPoint &pos) {
         QMenu context(this);

@@ -20,6 +20,7 @@
 #include <QToolTip>
 #include <QTreeWidget>
 #include <QLineEdit>
+#include <QLayout>
 #include "apptheme.h"
 #include "style/appstyle.h"
 #include "style/apppalette.h"
@@ -310,6 +311,11 @@ int main(int argc, char **argv)
                 if (!footer || footer->width() != dialog.width() || !hasButtonBar(dialog)
                     || !footer->findChild<QPushButton *>("advanced"))
                     return 44;
+                auto *content = dialog.findChild<QWidget *>("contentArea");
+                const auto bodyMargins = content->layout()->contentsMargins();
+                const auto footerMargins = footer->layout()->contentsMargins();
+                if (bodyMargins.left() != footerMargins.left() || bodyMargins.right() != footerMargins.right())
+                    return 52;
                 QInputDialog input(&window);
                 input.setLabelText("Group");
                 input.show();

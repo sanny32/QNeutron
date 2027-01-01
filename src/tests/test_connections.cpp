@@ -138,13 +138,14 @@ int sharedConnectionTest(AppTheme &theme)
     if (!window.isWindowModified() || root->childCount() != 3 || sockets != 1
         || tree->currentItem() != root->child(2) || tree->currentItem()->text(0) != "Reserve (CA 5)")
         return 7;
-    auto *shared = window.findChild<ConnectionView *>();
+    if (tree->expandsOnDoubleClick())
+        return 40;
     QTimer::singleShot(0, [] {
         auto *dialog = QApplication::activeModalWidget();
         dialog->findChild<QSpinBox *>("commonAddress")->setValue(4);
         dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
     });
-    shared->editStation();
+    tree->itemDoubleClicked(root->child(2), 0);
     gi->trigger();
     if (!waitFor([&] { return gi->isEnabled() && requests.last() == 4; }) || sockets != 1)
         return 15;
@@ -170,7 +171,7 @@ int sharedConnectionTest(AppTheme &theme)
             qFatal("Multi-station connection exposes a common address");
         dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
     });
-    window.findChild<QAction *>("editConnection")->trigger();
+    tree->itemDoubleClicked(root, 0);
     if (window.isWindowModified() || view->settings().ca != saved.settings.ca || root->childCount() != 3)
         return 16;
 

@@ -98,7 +98,7 @@ ConnectionView::ConnectionView()
     layout->addLayout(filters);
     _points = new PointTable(filters);
     setupTable(_points);
-    _points->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
+    _points->setEditTriggers(QAbstractItemView::EditKeyPressed);
     connect(_points, &PointTable::configurationChanged, this, &ConnectionView::configurationChanged);
     connect(_points, &PointTable::message, this, &ConnectionView::message);
     connect(_points, &PointTable::pointReceived, this, [this](quint16 ca) { station(ca); });

@@ -36,6 +36,7 @@ inline void setup(QDialog *dialog, QLayout *body, QDialogButtonBox *buttons, QWi
 
     auto *content = new ContentArea;
     content->setObjectName("contentArea");
+    body->setContentsMargins(horizontalMargin, -1, horizontalMargin, -1);
     content->setLayout(body);
     outer->addWidget(content, 1);
 

@@ -40,6 +40,7 @@ private:
         bool configured = false;
         QString wireType;
         Reading reading;
+        bool isAnalog() const { return (wireType.isEmpty() ? definition.type : wireType).startsWith("M_ME_"); }
         int row() const { return anchor->row(); }
     };
     State &ensurePoint(PointAddress key);
@@ -51,6 +52,7 @@ private:
     void sortRows();
     PointAddress address(int row) const;
     QList<PointAddress> selection() const;
+    void editPoints(const QList<PointAddress> &selected);
     void editPoint(bool create);
     void removePoints();
     void importCsv();

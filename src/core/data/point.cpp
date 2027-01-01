@@ -24,7 +24,8 @@ QStringList PointDefinition::types()
 
 bool PointDefinition::valid() const
 {
-    return (type.isEmpty() || types().contains(type)) && std::isfinite(scale) && std::isfinite(offset);
+    return (type.isEmpty() || types().contains(type)) && std::isfinite(scale) && std::isfinite(offset)
+        && decimals >= AutoDecimals && decimals <= MaxDecimals;
 }
 
 namespace {
@@ -46,10 +47,12 @@ bool PointCsv::write(const QString &path, const Points &points, QString &error)
     }
     QTextStream out(&file);
     out.setGenerateByteOrderMark(true);
-    out << "IOA,Name,Type,Unit,Scale,Offset\r\n";
+    out << "IOA,Name,Type,Unit,Scale,Offset,Decimals\r\n";
     for (auto [ioa, point] : points.asKeyValueRange()) {
         out << ioa << ',' << quoted(point.name) << ',' << point.type << ',' << quoted(point.unit)
-            << ',' << QString::number(point.scale, 'g', 17) << ',' << QString::number(point.offset, 'g', 17) << "\r\n";
+            << ',' << QString::number(point.scale, 'g', 17) << ',' << QString::number(point.offset, 'g', 17)
+            << ',' << (point.decimals == PointDefinition::AutoDecimals ? QString() : QString::number(point.decimals))
+            << "\r\n";
     }
     out.flush();
     if (out.status() != QTextStream::Ok || !file.commit()) {
@@ -143,6 +146,11 @@ bool PointCsv::read(const QString &path, quint32 maxIoa, Points &points, QString
                 point.offset = get("offset").toDouble(&ok);
             if (!ok || !point.valid())
                 return fail("Invalid type, scale or offset.");
+            if (!get("decimals").trimmed().isEmpty()) {
+                point.decimals = get("decimals").toInt(&ok);
+                if (!ok || point.decimals < 0 || point.decimals > PointDefinition::MaxDecimals)
+                    return fail("Invalid number of decimal places.");
+            }
             loaded.insert(ioa, point);
         }
         ++record;

@@ -53,7 +53,8 @@ QJsonObject encode(const SessionConnection &connection)
     for (auto [address, point] : connection.points.asKeyValueRange()) {
         points.append(QJsonObject{{"ca", address.first}, {"ioa", int(address.second)}, {"name", point.name},
                                   {"type", point.type}, {"unit", point.unit},
-                                  {"scale", point.scale}, {"offset", point.offset}});
+                                  {"scale", point.scale}, {"offset", point.offset},
+                                  {"decimals", point.decimals}});
     }
     entry["points"] = points;
     if (!connection.removedPoints.isEmpty()) {
@@ -162,6 +163,8 @@ bool decode(const QJsonObject &entry, SessionConnection &connection)
                 return false;
             PointDefinition definition{point["name"].toString(), point["type"].toString(), point["unit"].toString(),
                                        point["scale"].toDouble(1), point["offset"].toDouble()};
+            if (point.contains("decimals"))
+                definition.decimals = point["decimals"].toInt(PointDefinition::MaxDecimals + 1);
             if (!definition.valid())
                 return false;
             connection.points.insert(key, definition);
