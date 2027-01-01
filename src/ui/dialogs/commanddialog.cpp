@@ -1,17 +1,18 @@
+#include "dialogs/dialoglayout.h"
 #include "commanddialog.h"
 #include "style/appstyle.h"
 #include <QtWidgets>
 
-CommandDialog::CommandDialog(const QString &target, quint32 ioa, bool doublePoint, QWidget *parent)
+CommandDialog::CommandDialog(const QString &target, quint32 ioa, bool doublePoint, QWidget *parent, int maxIoa)
     : QDialog(parent)
 {
     setWindowTitle("Send command");
-    auto *form = new QFormLayout(this);
+    auto *form = new QFormLayout;
     auto *station = new QLabel(target);
     station->setTextFormat(Qt::PlainText);
     form->addRow("Station", station);
     _ioa = new QSpinBox;
-    _ioa->setRange(0, 0xffffff);
+    _ioa->setRange(0, maxIoa);
     _ioa->setSpecialValueText("Enter address");
     _ioa->setValue(ioa);
     form->addRow("Command IOA", _ioa);
@@ -30,7 +31,7 @@ CommandDialog::CommandDialog(const QString &target, quint32 ioa, bool doublePoin
     auto *send = buttons->addButton("Send", QDialogButtonBox::AcceptRole);
     send->setProperty(AppStyle::accentProperty, "primary");
     send->setEnabled(false);
-    form->addRow(buttons);
+    DialogLayout::setup(this, form, buttons);
     auto validate = [this, send] {
         send->setEnabled(_ioa->value() > 0 && _value->currentIndex() > 0);
     };

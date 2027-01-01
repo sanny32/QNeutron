@@ -14,4 +14,6 @@ public:
 
 private:
     ConnectionSettings _settings;
+    ConnectionSettings _tcpDraft;
+    ConnectionSettings _serialDraft;
 };

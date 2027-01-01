@@ -26,5 +26,15 @@ int main()
     const auto ack = TrafficDecoder::decode(QByteArray::fromHex("e5"), settings);
     if (ack.format != "ACK" || !ack.type.isEmpty())
         return 3;
+    settings.line.linkAddressSize = 2;
+    settings.line.application.causeOfTransmissionSize = 1;
+    settings.line.application.commonAddressSize = 1;
+    settings.line.application.informationObjectAddressSize = 2;
+    const auto group = TrafficDecoder::decode(QByteArray::fromHex("680a0a685390016401062a0000249d16"), settings);
+    if (group.ca != "42" || !group.summary.contains("Group 16 (QOI=36)"))
+        return 7;
+    const auto counters = TrafficDecoder::decode(QByteArray::fromHex("680a0a685390016501062a0000057f16"), settings);
+    if (counters.ca != "42" || !counters.summary.contains("RQT=5, FRZ=0"))
+        return 8;
     return 0;
 }

@@ -44,7 +44,12 @@ private:
     QAction *_toggle;
     QAction *_edit;
     QAction *_remove;
+    QAction *_startTransfer;
     QAction *_interrogate;
+    QAction *_allStations;
+    QAction *_group;
+    QAction *_counters;
+    QAction *_read;
     QAction *_clock;
     QAction *_command;
     QTreeWidget *_tree;

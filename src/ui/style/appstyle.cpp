@@ -11,8 +11,9 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QKeyEvent>
-#include <QGridLayout>
 #include <QMessageBox>
+#include <QInputDialog>
+#include "dialogs/dialoglayout.h"
 #include <QMenu>
 #include <QMenuBar>
 #include <QPainter>
@@ -667,13 +668,16 @@ QIcon AppStyle::standardIcon(StandardPixmap standardIcon, const QStyleOption *op
 void AppStyle::polish(QWidget *widget)
 {
     QProxyStyle::polish(widget);
-    if (auto *box = qobject_cast<QMessageBox *>(widget)) {
-        if (auto *layout = qobject_cast<QGridLayout *>(box->layout())) {
-            QMargins margins = layout->contentsMargins();
-            margins.setTop(20);
-            margins.setBottom(20);
-            layout->setContentsMargins(margins);
-            layout->setVerticalSpacing(14);
+    // Qt owns these layouts, so leave the button box and its signal handling in place.
+    if (auto *buttons = qobject_cast<QDialogButtonBox *>(widget)) {
+        auto *parent = buttons->parentWidget();
+        if (qobject_cast<QMessageBox *>(parent) || qobject_cast<QInputDialog *>(parent)) {
+            if (auto *layout = parent->layout()) {
+                layout->setContentsMargins(DialogLayout::horizontalMargin, 16,
+                                           DialogLayout::horizontalMargin, DialogLayout::verticalMargin);
+                layout->setSpacing(DialogLayout::verticalMargin + 8);
+                buttons->layout()->setSpacing(DialogLayout::spacing);
+            }
         }
     }
     auto *scroll = qobject_cast<QScrollArea *>(widget);
@@ -733,6 +737,15 @@ int AppStyle::styleHint(StyleHint hint, const QStyleOption *option, const QWidge
 ///
 bool AppStyle::eventFilter(QObject *watched, QEvent *event)
 {
+    if (event->type() == QEvent::Paint
+        && (qobject_cast<QMessageBox *>(watched) || qobject_cast<QInputDialog *>(watched))) {
+        auto *dialog = static_cast<QDialog *>(watched);
+        auto *buttons = dialog->findChild<QDialogButtonBox *>(Qt::FindDirectChildrenOnly);
+        if (buttons && buttons->isVisible()) {
+            const int top = buttons->y() - DialogLayout::verticalMargin;
+            DialogLayout::paintContent(dialog, top);
+        }
+    }
     if (event->type() == QEvent::KeyPress && static_cast<QKeyEvent *>(event)->key() == Qt::Key_Alt)
         setKeyboardCues(true);
     else if (event->type() == QEvent::MouseButtonPress)

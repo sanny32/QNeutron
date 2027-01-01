@@ -9,7 +9,7 @@ class QComboBox;
 class CommandDialog : public QDialog
 {
 public:
-    CommandDialog(const QString &target, quint32 ioa, bool doublePoint, QWidget *parent);
+    CommandDialog(const QString &target, quint32 ioa, bool doublePoint, QWidget *parent, int maxIoa = 0xffffff);
     ControlCommand command() const;
 
 private:

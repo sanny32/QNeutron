@@ -32,3 +32,8 @@ add_executable(test_stations test_stations.cpp ../app/resources.qrc)
 target_link_libraries(test_stations PRIVATE qneutron_ui)
 add_test(NAME stations COMMAND test_stations -platform offscreen)
 set_tests_properties(stations PROPERTIES TIMEOUT 15)
+
+add_executable(test_polling test_polling.cpp ../app/resources.qrc)
+target_link_libraries(test_polling PRIVATE qneutron_ui)
+add_test(NAME polling COMMAND test_polling -platform offscreen)
+set_tests_properties(polling PROPERTIES TIMEOUT 20 LABELS integration)

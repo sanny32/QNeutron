@@ -1,3 +1,4 @@
+#include "dialogs/dialoglayout.h"
 #include "logactions.h"
 #include <QtWidgets>
 #include <algorithm>
@@ -102,7 +103,7 @@ void showFrame(QTableWidget *view, int row)
         return;
     QDialog dialog(view);
     dialog.setWindowTitle("Frame details");
-    auto *layout = new QVBoxLayout(&dialog);
+    auto *layout = new QVBoxLayout;
     auto *form = new QFormLayout;
     layout->addLayout(form);
     for (int col = 0; col < view->columnCount(); ++col) {
@@ -123,7 +124,7 @@ void showFrame(QTableWidget *view, int row)
     auto *copy = buttons->addButton("Copy HEX", QDialogButtonBox::ActionRole);
     QObject::connect(copy, &QPushButton::clicked, &dialog, [hex] { QApplication::clipboard()->setText(hex); });
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    layout->addWidget(buttons);
+    DialogLayout::setup(&dialog, layout, buttons);
     dialog.resize(540, 360);
     dialog.exec();
 }

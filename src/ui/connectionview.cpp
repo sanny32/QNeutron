@@ -1,3 +1,4 @@
+#include "dialogs/dialoglayout.h"
 #include "connectionview.h"
 #include "appicons.h"
 #include "logactions.h"
@@ -145,7 +146,18 @@ ConnectionView::ConnectionView()
     connect(_search, &QLineEdit::textChanged, this, &ConnectionView::filter);
     connect(_types, &QComboBox::currentIndexChanged, this, &ConnectionView::filter);
 
-    connect(&_connection, &ConnectionController::busyChanged, this, &ConnectionView::statusChanged);
+    connect(&_connection, &ConnectionController::busyChanged, this, [this](bool busy) {
+        if (!busy) {
+            _runningPoll = 0;
+            QTimer::singleShot(0, this, &ConnectionView::dispatchPoll);
+        }
+        emit statusChanged();
+    });
+    connect(&_connection, &ConnectionController::transportState, this, [this](const QString &state) {
+        _state = state + " · " + _settings.endpoint();
+        logEvent(_state);
+        updateIcon();
+    });
     connect(&_connection, &ConnectionController::operationEvent, this, &ConnectionView::message);
     connect(&_connection, &ConnectionController::errorOccurred, this, &ConnectionView::message);
     connect(this, &ConnectionView::message, this, &ConnectionView::logEvent);
@@ -168,6 +180,10 @@ void ConnectionView::attach(QTreeWidgetItem *root, const SessionConnection &conn
     _settings = connection.settings;
     _root->setText(0, _settings.displayName());
     _ca = _settings.ca;
+    qDeleteAll(_timers);
+    _timers.clear();
+    _polling.clear();
+    _queue.clear();
     _configuredStations.clear();
     _removedStations.clear();
     mergeStations(connection);
@@ -203,6 +219,12 @@ QTreeWidgetItem *ConnectionView::mergeStations(const SessionConnection &entry)
         if (ca != primary)
             add(ca, name);
 
+    for (auto [ca, poll] : entry.polling.asKeyValueRange()) {
+        if (!_polling.contains(ca)) {
+            configurePoll(ca, poll);
+            emit configurationChanged();
+        }
+    }
     const QSignalBlocker blocker(_points);
     for (auto [address, name] : entry.names.asKeyValueRange()) {
         const auto [ca, ioa] = address;
@@ -251,7 +273,7 @@ void ConnectionView::applySettings(const ConnectionSettings &settings)
 
 SessionConnection ConnectionView::snapshot() const
 {
-    SessionConnection result{_id, _settings, {}, _configuredStations, _removedStations};
+    SessionConnection result{_id, _settings, {}, _configuredStations, _removedStations, _polling};
     for (int row = 0; row < _points->rowCount(); ++row) {
         const auto name = _points->item(row, Name)->text();
         if (!name.isEmpty()) {
@@ -283,7 +305,7 @@ void ConnectionView::selectStation(quint16 ca)
 int ConnectionView::nextStationAddress() const
 {
     int ca = 1;
-    while (ca < 65534 && _stations.contains(ca))
+    while (ca < _settings.maxCa() && _stations.contains(ca))
         ++ca;
     return ca;
 }
@@ -348,22 +370,34 @@ void ConnectionView::configureStation(quint16 oldCa)
 {
     QDialog dialog(this);
     dialog.setWindowTitle(oldCa ? "Edit station" : "Add station");
-    auto *form = new QFormLayout(&dialog);
+    auto *form = new QFormLayout;
     auto *name = new QLineEdit(_configuredStations.value(oldCa));
     name->setObjectName("stationName");
     name->setPlaceholderText("Optional");
     form->addRow("Name", name);
     auto *address = new QSpinBox;
     address->setObjectName("commonAddress");
-    address->setRange(1, 65534);
+    address->setRange(1, _settings.maxCa());
     address->setValue(oldCa ? oldCa : nextStationAddress());
     form->addRow("Common address", address);
+    const auto previousPoll = _polling.value(oldCa);
+    auto *onConnect = new QCheckBox("General interrogation on connect");
+    onConnect->setObjectName("pollOnConnect");
+    onConnect->setChecked(previousPoll.onConnect);
+    form->addRow(onConnect);
+    auto *interval = new QSpinBox;
+    interval->setObjectName("pollSeconds");
+    interval->setRange(0, 86400);
+    interval->setSpecialValueText("Off");
+    interval->setSuffix(" s");
+    interval->setValue(previousPoll.intervalSeconds);
+    form->addRow("Periodic interrogation", interval);
     auto *warning = new QLabel("This address is already in use.");
     form->addRow(warning);
     form->setSizeConstraint(QLayout::SetFixedSize);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     buttons->button(QDialogButtonBox::Ok)->setProperty(AppStyle::accentProperty, "primary");
-    form->addRow(buttons);
+    DialogLayout::setup(&dialog, form, buttons);
     auto validate = [this, oldCa, address, warning, buttons] {
         const auto ca = address->value();
         const bool duplicate = ca != oldCa && _stations.contains(ca);
@@ -380,6 +414,7 @@ void ConnectionView::configureStation(quint16 oldCa)
 
     const quint16 ca = address->value();
     const auto label = name->text().trimmed();
+    const StationPoll poll{onConnect->isChecked(), interval->value()};
     if (oldCa != ca && _stations.contains(ca))
         return;
     if (!oldCa) {
@@ -387,15 +422,18 @@ void ConnectionView::configureStation(quint16 oldCa)
             return;
         auto *item = station(ca);
         setStationName(ca, label);
+        configurePoll(ca, poll);
         _root->setExpanded(true);
         _root->treeWidget()->setCurrentItem(item);
         emit configurationChanged();
         return;
     }
-    if (oldCa == ca && label == _configuredStations.value(ca))
+    if (oldCa == ca && label == _configuredStations.value(ca)
+        && poll.onConnect == previousPoll.onConnect && poll.intervalSeconds == previousPoll.intervalSeconds)
         return;
     const auto previous = targetName(oldCa);
     if (oldCa != ca) {
+        configurePoll(oldCa, {});
         auto *item = _stations.take(oldCa);
         _stations.insert(ca, item);
         item->setData(0, Qt::UserRole, ca);
@@ -408,6 +446,7 @@ void ConnectionView::configureStation(quint16 oldCa)
         clearStationPoints(oldCa, ca);
     }
     setStationName(ca, label);
+    configurePoll(ca, poll);
     logEvent(QString("Station changed: %1 → %2").arg(previous, targetName(ca)));
     emit configurationChanged();
 }
@@ -429,6 +468,7 @@ void ConnectionView::removeStation()
         return;
 
     auto *tree = _root->treeWidget();
+    configurePoll(ca, {});
     _removedStations.insert(ca);
     _configuredStations.remove(ca);
     {
@@ -443,6 +483,90 @@ void ConnectionView::removeStation()
     logEvent("Removed station " + previous);
     emit configurationChanged();
     emit statusChanged();
+}
+
+void ConnectionView::configurePoll(quint16 ca, StationPoll poll)
+{
+    delete _timers.take(ca);
+    _queue.removeAll(ca);
+    if (!poll.enabled()) {
+        _polling.remove(ca);
+        return;
+    }
+    _polling.insert(ca, poll);
+    if (poll.intervalSeconds) {
+        auto *timer = new QTimer(this);
+        timer->setInterval(poll.intervalSeconds * 1000);
+        connect(timer, &QTimer::timeout, this, [this, ca] { enqueue(ca); });
+        _timers.insert(ca, timer);
+        if (_ready)
+            timer->start();
+    }
+}
+
+void ConnectionView::enqueue(quint16 ca)
+{
+    if (!_ready || _queue.contains(ca) || _runningPoll == ca)
+        return;
+    _queue.append(ca);
+    if (_queue.size() == 1)
+        QTimer::singleShot(0, this, &ConnectionView::dispatchPoll);
+}
+
+void ConnectionView::dispatchPoll()
+{
+    if (!_ready || busy() || _queue.isEmpty())
+        return;
+    const auto ca = _queue.takeFirst();
+    if (_stations.contains(ca)) {
+        _runningPoll = ca;
+        if (!_connection.interrogate(ca))
+            logEvent(QString("General interrogation rejected locally · CA %1").arg(ca));
+    }
+    if (!busy()) {
+        _runningPoll = 0;
+        if (!_queue.isEmpty())
+            QTimer::singleShot(0, this, &ConnectionView::dispatchPoll);
+    }
+}
+
+void ConnectionView::interrogateAll()
+{
+    for (int i = 0; i < _root->childCount(); ++i)
+        enqueue(_root->child(i)->data(0, Qt::UserRole).toUInt());
+}
+
+void ConnectionView::request(Request type)
+{
+    const auto ca = _ca;
+    const bool read = type == Request::Read;
+    const bool counters = type == Request::Counters;
+    QInputDialog dialog(this);
+    dialog.setWindowTitle(read ? "Read point" : counters ? "Counter interrogation" : "Group interrogation");
+    dialog.setLabelText(targetName(ca) + (read ? "\nInformation object address" : "\nGroup"));
+    if (read) {
+        dialog.setInputMode(QInputDialog::IntInput);
+        dialog.setIntRange(1, _settings.maxIoa());
+        const int row = _points->currentRow();
+        if (row >= 0 && !_points->isRowHidden(row) && _points->item(row, IOA)->isSelected())
+            dialog.setIntValue(_points->item(row, IOA)->text().toInt());
+    } else {
+        QStringList groups;
+        if (counters)
+            groups << "All counters";
+        for (int i = 1; i <= (counters ? 4 : 16); ++i)
+            groups << QString::number(i);
+        dialog.setComboBoxItems(groups);
+    }
+    connect(&_connection, &ConnectionController::readyChanged, &dialog, &QDialog::reject);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    const auto group = dialog.textValue().toInt();
+    const bool sent = read ? _connection.readPoint(ca, dialog.intValue())
+        : counters ? _connection.interrogateCounters(ca, group ? group : 5)
+                   : _connection.interrogate(ca, group);
+    if (!sent)
+        logEvent(dialog.windowTitle() + " rejected locally");
 }
 
 void ConnectionView::interrogate()
@@ -465,7 +589,7 @@ void ConnectionView::syncClock()
     const auto ca = _ca;
     QDialog dialog(this);
     dialog.setWindowTitle("Clock sync");
-    auto *form = new QFormLayout(&dialog);
+    auto *form = new QFormLayout;
     auto *target = new QLabel(targetName(ca));
     target->setTextFormat(Qt::PlainText);
     form->addRow("Station", target);
@@ -475,7 +599,7 @@ void ConnectionView::syncClock()
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
     buttons->addButton("Synchronize", QDialogButtonBox::AcceptRole);
     buttons->button(QDialogButtonBox::Cancel)->setDefault(true);
-    form->addRow(buttons);
+    DialogLayout::setup(&dialog, form, buttons);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     connect(&_connection, &ConnectionController::readyChanged, &dialog, &QDialog::reject);
@@ -493,7 +617,7 @@ void ConnectionView::sendCommand()
     const bool selected = row >= 0 && !_points->isRowHidden(row) && _points->item(row, IOA)->isSelected();
     const auto ioa = selected ? _points->item(row, IOA)->text().toUInt() : 0;
     const bool doublePoint = selected && _points->item(row, Type)->text().startsWith("M_DP_");
-    CommandDialog dialog(targetName(ca), ioa, doublePoint, this);
+    CommandDialog dialog(targetName(ca), ioa, doublePoint, this, _settings.maxIoa());
     connect(&_connection, &ConnectionController::readyChanged, &dialog, &QDialog::reject);
     if (dialog.exec() == QDialog::Accepted && !_connection.sendCommand(ca, dialog.command()))
         logEvent("Command rejected locally");
@@ -520,7 +644,22 @@ void ConnectionView::setReady(bool active)
             quality->setIcon(icon);
         }
     }
-    _ready = active;
+    if (active != _ready) {
+        _ready = active;
+        _queue.clear();
+        _runningPoll = 0;
+        for (auto *timer : std::as_const(_timers)) {
+            if (active)
+                timer->start();
+            else
+                timer->stop();
+        }
+        if (active) {
+            for (auto [ca, poll] : _polling.asKeyValueRange())
+                if (poll.onConnect)
+                    enqueue(ca);
+        }
+    }
     const auto peer = _settings.endpoint();
     _state = active ? QString("Connected %1   |   %2").arg(peer, _settings.serial ? "Link active" : "STARTDT active")
                     : QString("Transfer inactive   %1").arg(peer);
@@ -584,7 +723,7 @@ int ConnectionView::pointRow(quint16 ca, quint32 ioa)
 
 void ConnectionView::receive(const QIecAsdu &a)
 {
-    if (a.cause.test || a.cause.negative || !a.commonAddress || a.commonAddress == 65535)
+    if (a.cause.test || a.cause.negative || !a.commonAddress || a.commonAddress > _settings.maxCa())
         return;
     if (_removedStations.contains(a.commonAddress))
         return;

@@ -34,6 +34,12 @@ QJsonObject encode(const SessionConnection &connection)
         entry["host"] = s.host;
         entry["port"] = s.port;
     }
+    entry["advanced"] = s.advanced();
+    QJsonArray polling;
+    for (auto [ca, poll] : connection.polling.asKeyValueRange())
+        polling.append(QJsonObject{{"ca", ca}, {"onConnect", poll.onConnect}, {"interval", poll.intervalSeconds}});
+    if (!polling.isEmpty())
+        entry["polling"] = polling;
     QJsonArray stations;
     for (auto [ca, name] : connection.stations.asKeyValueRange()) {
         if (ca == s.ca)
@@ -68,7 +74,7 @@ bool decode(const QJsonObject &entry, SessionConnection &connection)
         s.line.baudRate = entry["baudRate"].toInt();
         const int link = entry["linkAddress"].toInt(-1);
         if (s.line.portName.isEmpty() || s.line.baudRate < 1 || s.line.baudRate > 4000000
-            || link < 0 || link > 254)
+            || link < 0 || link > 65534)
             return false;
         s.line.linkAddress = link;
     } else if (protocol == 104) {
@@ -80,6 +86,9 @@ bool decode(const QJsonObject &entry, SessionConnection &connection)
     } else {
         return false;
     }
+    if ((entry.contains("advanced") && !entry["advanced"].isObject())
+        || !s.setAdvanced(entry["advanced"].toObject()))
+        return false;
     if (entry.contains("stationName")) {
         if (!ca || !entry["stationName"].isString())
             return false;
@@ -100,11 +109,22 @@ bool decode(const QJsonObject &entry, SessionConnection &connection)
     for (const auto &value : stations) {
         const auto station = value.toObject();
         const int address = station["ca"].toInt();
-        if (!ca || address < 1 || address > 65534 || address == ca || connection.stations.contains(address)
+        if (!ca || address < 1 || address > s.maxCa() || address == ca || connection.stations.contains(address)
             || connection.removedStations.contains(address)
             || (station.contains("name") && !station["name"].isString()))
             return false;
         connection.stations.insert(address, station["name"].toString().trimmed());
+    }
+    if (entry.contains("polling") && !entry["polling"].isArray())
+        return false;
+    for (const auto &value : entry["polling"].toArray()) {
+        const auto poll = value.toObject();
+        const int address = poll["ca"].toInt();
+        const int interval = poll["interval"].toInt(-1);
+        if (address < 1 || address > s.maxCa() || (address != ca && !connection.stations.contains(address))
+            || connection.polling.contains(address) || !poll["onConnect"].isBool() || interval < 0 || interval > 86400)
+            return false;
+        connection.polling.insert(address, StationPoll{poll["onConnect"].toBool(), interval});
     }
     const auto points = entry["points"].toArray();
     for (const auto &value : points) {
@@ -112,8 +132,8 @@ bool decode(const QJsonObject &entry, SessionConnection &connection)
         const int station = point["ca"].toInt();
         const int ioa = point["ioa"].toInt(-1);
         const auto name = point["name"].toString();
-        if (!ca || station < 1 || station > 65534 || connection.removedStations.contains(station)
-            || ioa < 0 || ioa > 0xffffff || name.isEmpty())
+        if (!ca || station < 1 || station > s.maxCa() || connection.removedStations.contains(station)
+            || ioa < 0 || ioa > s.maxIoa() || name.isEmpty())
             return false;
         const auto key = qMakePair(quint16(station), quint32(ioa));
         if (connection.names.contains(key))

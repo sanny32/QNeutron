@@ -127,6 +127,8 @@ MainWindow::MainWindow(AppTheme &theme)
             _current->open();
     });
     _toggle->setObjectName("toggleConnection");
+    _startTransfer = menu->addAction("Start data transfer", this, [this] { _current->startTransfer(); });
+    _startTransfer->setObjectName("startTransfer");
     _edit = menu->addAction("Edit connection…", this, &MainWindow::editConnection);
     _edit->setObjectName("editConnection");
     _remove = menu->addAction("Remove connection", this, &MainWindow::removeConnection);
@@ -135,6 +137,17 @@ MainWindow::MainWindow(AppTheme &theme)
     _interrogate = menu->addAction(AppIcons::icon("zap"), "General interrogation", this,
                                     [this] { _current->interrogate(); });
     _interrogate->setObjectName("generalInterrogation");
+    _allStations = menu->addAction("Interrogate all stations", this, [this] { _current->interrogateAll(); });
+    _allStations->setObjectName("interrogateAll");
+    auto request = [this, menu](QString title, QString name, ConnectionView::Request type) {
+        auto *action = menu->addAction(title, this, [this, type] { _current->request(type); });
+        action->setObjectName(name);
+        return action;
+    };
+    _group = request("Group interrogation…", "groupInterrogation", ConnectionView::Request::Group);
+    _counters = request("Counter interrogation…", "counterInterrogation", ConnectionView::Request::Counters);
+    _read = request("Read point…", "readPoint", ConnectionView::Request::Read);
+    menu->addSeparator();
     _clock = menu->addAction(AppIcons::icon("clock"), "Clock sync", this, [this] { _current->syncClock(); });
     _clock->setObjectName("clockSync");
     _command = menu->addAction(AppIcons::icon("command"), "Send command…", this, [this] { _current->sendCommand(); });
@@ -208,12 +221,18 @@ MainWindow::MainWindow(AppTheme &theme)
             if (_addStation->isEnabled())
                 context.addAction(_addStation);
             if (item->parent()) {
+                context.addSeparator();
+                context.addActions({_interrogate, _group, _counters, _read});
+                context.addSeparator();
                 auto *edit = context.addAction("Edit station…", _current, &ConnectionView::editStation);
                 auto *remove = context.addAction("Remove station…", _current, &ConnectionView::removeStation);
                 edit->setEnabled(!_current->busy());
                 remove->setEnabled(!_current->busy());
             } else {
                 context.addAction(_toggle);
+                if (_startTransfer->isEnabled())
+                    context.addAction(_startTransfer);
+                context.addAction(_allStations);
                 context.addAction(_edit);
                 context.addAction(_remove);
             }
@@ -294,6 +313,21 @@ void MainWindow::editConnection()
     auto settings = dialog.settings();
     // The first station may have been discovered while the dialog was open.
     settings.ca = view->settings().ca;
+    if (settings.serial) {
+        const auto snapshot = view->snapshot();
+        for (auto [key, name] : snapshot.names.asKeyValueRange()) {
+            if (key.first > settings.maxCa() || key.second > quint32(settings.maxIoa())) {
+                QMessageBox::warning(this, "Edit connection", "A saved point exceeds the selected CA or IOA size.");
+                return;
+            }
+        }
+        for (int i = 0; i < view->root()->childCount(); ++i) {
+            if (view->root()->child(i)->data(0, Qt::UserRole).toInt() > settings.maxCa()) {
+                QMessageBox::warning(this, "Edit connection", "A station exceeds the selected CA size.");
+                return;
+            }
+        }
+    }
     if (view->settings().sameConnectionParameters(settings)) {
         if (view->settings().name != settings.name) {
             view->setConnectionName(settings.name);
@@ -442,7 +476,8 @@ void MainWindow::updateStatus()
     _toggle->setEnabled(_current->root());
     _edit->setEnabled(_current->root() && !_current->busy());
     _remove->setEnabled(_current->root() && !_current->connected());
-    for (auto *action : {_interrogate, _clock, _command})
+    _startTransfer->setEnabled(_current->canStartTransfer());
+    for (auto *action : {_interrogate, _group, _counters, _read, _allStations, _clock, _command})
         action->setEnabled(_current->canRequest());
     const auto icon = _current->root() ? _current->root()->icon(0) : AppIcons::statusDot(StatusKind::Inactive);
     _indicator->setPixmap(icon.pixmap(16, 16));

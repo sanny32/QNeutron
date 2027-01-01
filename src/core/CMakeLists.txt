@@ -5,6 +5,7 @@ add_library(qneutron_core STATIC
     formatters/reading.cpp
     formatters/reading.h
     iec60870/connectionsettings.h
+    iec60870/connectionsettings.cpp
     iec60870/connectioncontroller.cpp
     iec60870/connectioncontroller.h
     iec60870/trafficdecoder.cpp

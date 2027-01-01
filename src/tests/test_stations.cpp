@@ -82,6 +82,14 @@ int main(int argc, char **argv)
         return 3;
     invoke(tree, root->child(0), "Edit station…", [] {
         auto *dialog = QApplication::activeModalWidget();
+        dialog->findChild<QCheckBox *>("pollOnConnect")->setChecked(true);
+        dialog->findChild<QSpinBox *>("pollSeconds")->setValue(45);
+        dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+    });
+    if (!window.isWindowModified() || view->snapshot().polling.value(1).intervalSeconds != 45)
+        return 12;
+    invoke(tree, root->child(0), "Edit station…", [] {
+        auto *dialog = QApplication::activeModalWidget();
         auto *address = dialog->findChild<QSpinBox *>("commonAddress");
         auto *ok = dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
         address->setValue(2);
@@ -109,13 +117,16 @@ int main(int argc, char **argv)
     view = window.findChild<ConnectionView *>();
     root = view->root();
     points = view->findChild<QTableWidget *>("points");
+    const auto schedule = view->snapshot().polling;
+    if (schedule.size() != 1 || !schedule.value(10).onConnect || schedule.value(10).intervalSeconds != 45)
+        return 13;
     if (root->childCount() != 2 || root->child(0)->text(0) != "Main (CA 10)"
         || root->child(1)->text(0) != "Backup (CA 2)")
         return 7;
     remove(tree, root->child(0), true);
     receive(view, 10, true);
     receive(view, 2, true);
-    if (view->settings().ca != 2 || root->childCount() != 1 || points->rowCount() != 1
+    if (!view->snapshot().polling.isEmpty() || view->settings().ca != 2 || root->childCount() != 1 || points->rowCount() != 1
         || points->item(0, 1)->text() != "Second" || points->item(0, 3)->text() != "On")
         return 8;
     remove(tree, root->child(0), true);

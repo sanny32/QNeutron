@@ -5,6 +5,12 @@
 #include <QtIec60870Core/qiecmasterapplication.h>
 #include <utility>
 
+ConnectionController::ConnectionController(QObject *parent) : QObject(parent)
+{
+    _retry.setSingleShot(true);
+    connect(&_retry, &QTimer::timeout, this, &ConnectionController::connectEndpoint);
+}
+
 ConnectionController::~ConnectionController()
 {
     if (_endpoint) {
@@ -45,6 +51,7 @@ QString resultText(QIecTransaction::State state)
 
 void ConnectionController::setReady(bool active)
 {
+    _canStart = false;
     if (!active) {
         if (auto *master = std::exchange(_master, nullptr)) {
             if (_pending)
@@ -70,7 +77,7 @@ void ConnectionController::setReady(bool active)
             _pending = 0;
             emit busyChanged(false);
             auto text = describe(tx->request()) + " · " + resultText(tx->state());
-            if (tx->request().type() == QIecTypeId::C_IC_NA_1)
+            if (tx->request().type() == QIecTypeId::C_IC_NA_1 || tx->request().type() == QIecTypeId::C_CI_NA_1)
                 text += QString(" · %1 objects").arg(tx->objectCount());
             emit operationEvent(text);
         });
@@ -81,7 +88,7 @@ void ConnectionController::setReady(bool active)
 bool ConnectionController::submit(quint16 address,
     const std::function<QIecTransaction::Handle(QIecMasterApplication &)> &start)
 {
-    if (!_master || busy() || !address || address == 65535)
+    if (!_master || busy() || !address || address > _settings.maxCa())
         return false;
     auto *master = _master;
     auto tx = start(*master);
@@ -97,23 +104,52 @@ bool ConnectionController::submit(quint16 address,
     return true;
 }
 
-bool ConnectionController::interrogate(quint16 address)
+void ConnectionController::startTransfer()
 {
-    return submit(address, [address](auto &master) { return master.interrogate(address); });
+    auto *client = qobject_cast<QIec104Client *>(_endpoint);
+    if (_canStart && client && client->startTransfer()) {
+        _canStart = false;
+        emit transportState("Waiting for STARTDT confirmation");
+    }
+}
+
+bool ConnectionController::interrogate(quint16 address, quint8 group)
+{
+    return group <= 16 && submit(address, [&](auto &master) {
+        return master.interrogate(address, group, _settings.originator, _settings.timeoutMs);
+    });
+}
+
+bool ConnectionController::interrogateCounters(quint16 address, quint8 request)
+{
+    return request >= 1 && request <= 5 && submit(address, [&](auto &master) {
+        return master.interrogateCounters(address, QIecCounterInterrogationCommand{request},
+                                          _settings.originator, _settings.timeoutMs);
+    });
+}
+
+bool ConnectionController::readPoint(quint16 address, quint32 ioa)
+{
+    return ioa && ioa <= quint32(_settings.maxIoa()) && submit(address, [&](auto &master) {
+        return master.read(address, ioa, _settings.originator, _settings.timeoutMs);
+    });
 }
 
 bool ConnectionController::synchronizeClock(quint16 address, const QDateTime &time)
 {
     const auto stamp = QIecCP56Time2a::fromDateTime(time);
-    return stamp && submit(address, [&](auto &master) { return master.synchronizeClock(address, *stamp); });
+    return stamp && submit(address, [&](auto &master) {
+        return master.synchronizeClock(address, *stamp, _settings.originator, _settings.timeoutMs);
+    });
 }
 
 bool ConnectionController::sendCommand(quint16 address, const ControlCommand &command)
 {
-    if (!command.ioa || command.ioa > 0xffffff)
+    if (!command.ioa || command.ioa > quint32(_settings.maxIoa()))
         return false;
     QIecAsdu request;
     request.commonAddress = address;
+    request.cause.originatorAddress = _settings.originator;
     if (command.type == ControlCommand::Type::Single) {
         request.typeId = QIecTypeId::C_SC_NA_1;
         request.objects.append({command.ioa, QIecSingleCommand{command.on}, {}});
@@ -124,7 +160,7 @@ bool ConnectionController::sendCommand(quint16 address, const ControlCommand &co
     }
     return submit(address, [&](auto &master) {
         return command.mode == ControlCommand::Mode::SelectBeforeOperate
-            ? master.selectAndExecute(request) : master.execute(request);
+            ? master.selectAndExecute(request, _settings.timeoutMs) : master.execute(request, _settings.timeoutMs);
     });
 }
 
@@ -136,6 +172,13 @@ QIecTrafficStatistics ConnectionController::statistics() const
 void ConnectionController::open(const ConnectionSettings &settings)
 {
     close();
+    _settings = settings;
+    connectEndpoint();
+}
+
+void ConnectionController::connectEndpoint()
+{
+    const auto &settings = _settings;
     auto *serial = settings.serial ? new QIec101Master(this) : nullptr;
     auto *tcp = settings.serial ? nullptr : new QIec104Client(this);
     if (serial) {
@@ -144,9 +187,21 @@ void ConnectionController::open(const ConnectionSettings &settings)
         connect(serial, &QIec101Port::linkError, this, [this](quint16, QString error) { emit linkError(error); });
     } else {
         _endpoint = tcp;
+        connect(tcp, &QIec104Client::connected, this, [this] {
+            _canStart = !_settings.tcp.autoStart;
+            emit transportState(_canStart ? "Connected · STARTDT inactive" : "Waiting for STARTDT confirmation");
+        });
         connect(tcp, &QIec104Connection::dataTransferChanged, this, &ConnectionController::setReady);
     }
-    connect(_endpoint, &QIecEndpoint::closed, this, &ConnectionController::close);
+    connect(_endpoint, &QIecEndpoint::closed, this, [this] {
+        releaseEndpoint();
+        if (!_settings.serial && _settings.autoReconnect) {
+            _retry.start(_settings.reconnectMs);
+            emit transportState(QString("Reconnecting in %1 ms").arg(_settings.reconnectMs));
+        } else {
+            emit closed();
+        }
+    });
     connect(_endpoint, &QIecEndpoint::errorOccurred, this, &ConnectionController::errorOccurred);
     connect(_endpoint, &QIecEndpoint::asduReceived, this, &ConnectionController::asduReceived);
     connect(_endpoint, &QIecTransportEndpoint::frameReceived, this,
@@ -158,19 +213,26 @@ void ConnectionController::open(const ConnectionSettings &settings)
         if (!serial->isOpen())
             close();
     } else {
-        tcp->connectToHost(settings.host, settings.port);
+        tcp->connectToHost(settings.host, settings.port, settings.tcp);
     }
 }
 
 void ConnectionController::close()
 {
-    if (!_endpoint)
+    if (!hasEndpoint())
         return;
+    _retry.stop();
+    if (_endpoint)
+        releaseEndpoint();
+    emit closed();
+}
+
+void ConnectionController::releaseEndpoint()
+{
     auto *endpoint = std::exchange(_endpoint, nullptr);
     endpoint->disconnect(this);
     setReady(false);
     if (sender() != endpoint)
         endpoint->close();
     endpoint->deleteLater();
-    emit closed();
 }

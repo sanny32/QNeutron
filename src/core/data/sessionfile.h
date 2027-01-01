@@ -4,6 +4,13 @@
 #include <QMap>
 #include <QSet>
 
+struct StationPoll
+{
+    bool onConnect = false;
+    int intervalSeconds = 0;
+    bool enabled() const { return onConnect || intervalSeconds > 0; }
+};
+
 struct SessionConnection
 {
     int id = 0;
@@ -12,6 +19,7 @@ struct SessionConnection
     // Secondary CAs and optional names for any configured station.
     QMap<quint16, QString> stations;
     QSet<quint16> removedStations;
+    QMap<quint16, StationPoll> polling;
 };
 
 namespace SessionFile {

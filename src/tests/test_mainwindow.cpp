@@ -4,6 +4,7 @@
 #include <QClipboard>
 #include <QFileDialog>
 #include <QMessageBox>
+#include <QInputDialog>
 #include <QPlainTextEdit>
 #include <QDialogButtonBox>
 #include <QSpinBox>
@@ -281,9 +282,44 @@ int main(int argc, char **argv)
                     qFatal("New connection requires a common address");
                 dialog.show();
                 app.processEvents();
+                auto hasButtonBar = [](QDialog &target) {
+                    const auto *buttons = target.findChild<QDialogButtonBox *>();
+                    if (!buttons)
+                        return false;
+                    const auto image = target.grab().toImage();
+                    const auto y = buttons->mapTo(&target, buttons->rect().center()).y();
+                    const bool dark = AppPalette::isDark(target.palette());
+                    const auto background = dark ? target.palette().color(QPalette::Base) : QColor(0xf8f9fb);
+                    const int top = buttons->mapTo(&target, QPoint()).y() - 10;
+                    return image.pixelColor(2, 2) == background
+                        && image.pixelColor(2, qRound((top - 1) * image.devicePixelRatio())) == (dark ? background : QColor(0xe1e4e8))
+                        && image.pixelColor(2, qRound(y * image.devicePixelRatio())) == target.palette().color(QPalette::Window)
+                        && image.pixelColor(image.width() - 3, image.height() - 3) == target.palette().color(QPalette::Window);
+                };
+                auto *footer = dialog.findChild<QWidget *>("footer");
+                if (!footer || footer->width() != dialog.width() || !hasButtonBar(dialog)
+                    || !footer->findChild<QPushButton *>("advanced"))
+                    return 44;
+                QInputDialog input(&window);
+                input.setLabelText("Group");
+                input.show();
+                app.processEvents();
+                if (!hasButtonBar(input))
+                    return 45;
+                input.close();
+                QMessageBox message(QMessageBox::Question, "Confirm", "Continue?", QMessageBox::Yes | QMessageBox::No, &window);
+                message.show();
+                app.processEvents();
+                if (!hasButtonBar(message))
+                    return 46;
+                message.close();
                 auto *box = dialog.findChild<QDialogButtonBox *>();
+                if (box->y() != 10 || footer->height() != box->height() + 20)
+                    return 48;
                 auto *ok = box->button(QDialogButtonBox::Ok);
                 auto *host = dialog.findChild<QLineEdit *>("host");
+                if (!AppPalette::isDark(dialog.palette()) && host->palette().color(QPalette::Base) != Qt::white)
+                    return 47;
                 host->setFocus();
                 app.processEvents();
                 const auto image = ok->grab().toImage();

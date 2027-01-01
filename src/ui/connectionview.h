@@ -26,7 +26,12 @@ public:
     void editStation();
     void removeStation();
     void open();
+    enum class Request { Group, Counters, Read };
     void interrogate();
+    void interrogateAll();
+    void request(Request type);
+    bool canStartTransfer() const { return _connection.canStartTransfer(); }
+    void startTransfer() { _connection.startTransfer(); }
     void syncClock();
     void sendCommand();
     void updateIcon();
@@ -61,6 +66,9 @@ private:
     void clearStationPoints(quint16 ca, quint16 newCa = 0);
     int nextStationAddress() const;
     void configureStation(quint16 oldCa);
+    void configurePoll(quint16 ca, StationPoll poll);
+    void enqueue(quint16 ca);
+    void dispatchPoll();
     void setStationName(quint16 ca, const QString &name);
 
     int _id = 0;
@@ -81,6 +89,10 @@ private:
     QComboBox *_types;
     QMap<quint16, QString> _configuredStations;
     QSet<quint16> _removedStations;
+    QMap<quint16, StationPoll> _polling;
+    QHash<quint16, QTimer *> _timers;
+    QList<quint16> _queue;
+    quint16 _runningPoll = 0;
     QHash<quint16, QTreeWidgetItem *> _stations;
     QHash<quint64, int> _rows;
 };
