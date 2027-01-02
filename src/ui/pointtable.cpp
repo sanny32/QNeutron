@@ -47,6 +47,62 @@ QString typeDescription(const QString &type)
     return type + " — " + description + "\n" + time;
 }
 
+void setQuality(QTableWidgetItem *cell, const QString &status)
+{
+    if (cell->text() == status)
+        return;
+
+    static const QHash<QString, QString> descriptions = {
+        {"No data", "No value has been received for this point yet."},
+        {"Stale", "Data transfer stopped. The last received value may be out of date."},
+        {"Good", "The station reported no quality issues."},
+        {"Invalid", "The station marked this value as unreliable."},
+        {"Not topical", "The station could not update this value in time."},
+        {"Substituted", "A replacement value was used instead of the original reading."},
+        {"Blocked", "The station has blocked updates to this point."},
+        {"Overflow", "The measurement is outside the range this format can represent."}
+    };
+    QStringList lines;
+    for (const auto &flag : status.split(", "))
+        lines << flag + " — " + descriptions.value(flag);
+    cell->setText(status);
+    cell->setData(ItemDelegate::DescriptionRole, lines.join('\n'));
+}
+
+QString causeDescription(QIecCause cause)
+{
+    using C = QIecCause;
+    if (cause >= C::InterrogatedByGroup1 && cause <= C::InterrogatedByGroup16)
+        return QString("The station sent this value in response to an interrogation of group %1.")
+            .arg(cause - C::InterrogatedByGroup1 + 1);
+    if (cause >= C::CounterGroup1 && cause <= C::CounterGroup4)
+        return QString("The station returned this reading for counter group %1.")
+            .arg(cause - C::CounterGroup1 + 1);
+
+    switch (cause) {
+    case C::Periodic: return "The station sends this value at regular intervals.";
+    case C::BackgroundScan: return "The station sent this value as part of a background scan.";
+    case C::Spontaneous: return "The station reported an event or change without waiting for a request.";
+    case C::Initialized: return "The station has finished initializing.";
+    case C::Request: return "The station replied to a request to read this point.";
+    case C::Activation: return "A request was sent to start an operation.";
+    case C::ActivationConfirmation: return "The station acknowledged the request to start an operation.";
+    case C::Deactivation: return "A request was sent to cancel an operation.";
+    case C::DeactivationConfirmation: return "The station acknowledged the cancellation request.";
+    case C::ActivationTermination: return "The station reported that the operation ended.";
+    case C::ReturnRemote: return "The station reported a change caused by a remote command.";
+    case C::ReturnLocal: return "The station reported a change caused by local control.";
+    case C::FileTransfer: return "This message is part of a file transfer.";
+    case C::InterrogatedByStation: return "The station sent this value in response to a general interrogation.";
+    case C::CounterGeneral: return "The station replied to a request for all counters.";
+    case C::UnknownTypeId: return "The station did not recognize the message type.";
+    case C::UnknownCause: return "The station did not recognize the cause of transmission.";
+    case C::UnknownCommonAddress: return "The station did not recognize the common address (CA).";
+    case C::UnknownInformationObjectAddress: return "The station did not recognize the point address (IOA).";
+    default: return "QNeutron does not recognize this cause of transmission.";
+    }
+}
+
 class ValueItem : public QTableWidgetItem
 {
 public:
@@ -151,7 +207,7 @@ PointTable::State &PointTable::ensurePoint(PointAddress key)
     state.anchor = item(row, IOA);
     state.anchor->setData(Qt::DisplayRole, key.second);
     state.anchor->setData(Qt::UserRole, key.first);
-    item(row, Quality)->setText("No data");
+    setQuality(item(row, Quality), "No data");
     return state;
 }
 
@@ -247,9 +303,10 @@ void PointTable::changeStation(quint16 from, quint16 to)
         state.reading = {};
         const int row = state.row();
         item(row, Value)->setBackground({});
-        item(row, Quality)->setText("No data");
+        setQuality(item(row, Quality), "No data");
         item(row, Quality)->setIcon({});
         item(row, Cause)->setText({});
+        item(row, Cause)->setData(ItemDelegate::DescriptionRole, {});
         item(row, Timestamp)->setText({});
         item(row, LastChange)->setText({});
         display(state);
@@ -287,6 +344,8 @@ void PointTable::receive(const QIecAsdu &asdu)
 {
     const QString type = QIec::toString(asdu.type());
     const QString cause = QIec::toString(asdu.cause.value());
+    const auto causeTip = QString("%1 (COT %2)\n%3").arg(cause).arg(asdu.cause.code)
+                              .arg(causeDescription(asdu.cause.value()));
     const int initialRows = rowCount();
     bool received = false;
     for (const auto &object : asdu.objects) {
@@ -308,9 +367,10 @@ void PointTable::receive(const QIecAsdu &asdu)
         state.reading = sample;
         display(state);
         const auto kind = sample.status == "Good" ? StatusKind::Good : StatusKind::Warning;
-        item(row, Quality)->setText(sample.status);
+        setQuality(item(row, Quality), sample.status);
         item(row, Quality)->setIcon(AppIcons::statusDot(kind));
         item(row, Cause)->setText(cause);
+        item(row, Cause)->setData(ItemDelegate::DescriptionRole, causeTip);
         item(row, Timestamp)->setText(timeTag(object));
         if (first || changed)
             item(row, LastChange)->setText(QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm:ss.zzz"));
@@ -337,7 +397,7 @@ void PointTable::markStale()
     for (int row = 0; row < rowCount(); ++row) {
         if (item(row, Timestamp)->text().isEmpty())
             continue;
-        item(row, Quality)->setText("Stale");
+        setQuality(item(row, Quality), "Stale");
         item(row, Quality)->setIcon(AppIcons::statusDot(StatusKind::Inactive));
     }
     refresh();

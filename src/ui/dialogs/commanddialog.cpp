@@ -9,6 +9,31 @@ namespace {
 using Type = ControlCommand::Type;
 using Mode = ControlCommand::Mode;
 
+class CommandAddress final : public QSpinBox
+{
+public:
+    CommandAddress()
+    {
+        lineEdit()->setPlaceholderText("Enter address");
+    }
+
+protected:
+    QString textFromValue(int value) const override
+    {
+        return value == 0 ? QString() : QSpinBox::textFromValue(value);
+    }
+
+    QValidator::State validate(QString &text, int &pos) const override
+    {
+        return text.isEmpty() ? QValidator::Acceptable : QSpinBox::validate(text, pos);
+    }
+
+    int valueFromText(const QString &text) const override
+    {
+        return text.isEmpty() ? 0 : QSpinBox::valueFromText(text);
+    }
+};
+
 QString commandName(Type type, bool timed)
 {
     static const QStringList names{"Single command", "Double command", "Regulating command",
@@ -30,10 +55,9 @@ CommandDialog::CommandDialog(const QString &target, quint32 ioa, Type initial, Q
     auto *station = new QLabel(target);
     station->setTextFormat(Qt::PlainText);
     form->addRow("Station", station);
-    auto *address = new QSpinBox;
+    auto *address = new CommandAddress;
     address->setObjectName("commandIoa");
     address->setRange(0, maxIoa);
-    address->setSpecialValueText("Enter address");
     address->setValue(ioa);
     form->addRow("Command IOA", address);
     auto *type = new QComboBox;
@@ -44,6 +68,7 @@ CommandDialog::CommandDialog(const QString &target, quint32 ioa, Type initial, Q
     form->addRow("Type", type);
     auto *choice = new QComboBox;
     choice->setObjectName("commandChoice");
+    choice->setPlaceholderText("Choose value");
     form->addRow("Value", choice);
     auto *number = new QLineEdit;
     number->setObjectName("commandValue");
@@ -81,9 +106,9 @@ CommandDialog::CommandDialog(const QString &target, quint32 ioa, Type initial, Q
         cmd.mode = Mode(mode->currentData().toInt());
         cmd.timed = timed->isChecked();
         if (ControlCommand::hasPulse(cmd.type)) {
-            if (choice->currentIndex() <= 0)
+            if (choice->currentIndex() < 0)
                 return {};
-            cmd.value = choice->currentIndex() - 1;
+            cmd.value = choice->currentIndex();
             cmd.pulse = pulse->currentIndex();
         } else {
             if (!number->hasAcceptableInput())
@@ -110,11 +135,11 @@ CommandDialog::CommandDialog(const QString &target, quint32 ioa, Type initial, Q
         form->setRowVisible(pulse, discrete);
         form->setRowVisible(number, !discrete);
         choice->clear();
-        choice->addItem("Choose value");
         if (current == Type::Regulating)
             choice->addItems({"Lower", "Higher"});
         else
             choice->addItems({"Off", "On"});
+        choice->setCurrentIndex(-1);
         pulse->setCurrentIndex(0);
         number->clear();
         if (current == Type::BitString)

@@ -44,7 +44,7 @@ static bool testCommandDialog()
         || ControlCommand::forPoint("M_ST_TB_1") != Type::Regulating || ControlCommand::forPoint("M_BO_NA_1") != Type::BitString
         || ControlCommand::forPoint("M_ME_TD_1") != Type::Normalized || ControlCommand::forPoint("M_DP_TB_1") != Type::Double)
         return false;
-    CommandDialog dialog("Test station", 123, Type::Regulating, nullptr);
+    CommandDialog dialog("Test station", 0, Type::Regulating, nullptr);
     dialog.show();
     auto *type = dialog.findChild<QComboBox *>("commandType");
     auto *choice = dialog.findChild<QComboBox *>("commandChoice");
@@ -55,7 +55,34 @@ static bool testCommandDialog()
     auto *send = dialog.findChild<QPushButton *>("sendCommandButton");
     if (type->count() != 7 || mode->count() != 4 || send->isEnabled() || !pulse->isVisible())
         return false;
-    choice->setCurrentIndex(2);
+    auto *address = dialog.findChild<QSpinBox *>("commandIoa");
+    auto *editor = address->findChild<QLineEdit *>();
+    if (!editor->text().isEmpty() || editor->placeholderText() != "Enter address")
+        return false;
+    if (choice->currentIndex() != -1 || choice->count() != 2 || choice->placeholderText() != "Choose value")
+        return false;
+    choice->setCurrentIndex(1);
+    if (send->isEnabled())
+        return false;
+    editor->insert("123");
+    if (address->value() != 123 || !send->isEnabled())
+        return false;
+    editor->selectAll();
+    editor->backspace();
+    if (!editor->text().isEmpty() || address->value() != 0 || send->isEnabled())
+        return false;
+    address->stepUp();
+    if (editor->text() != "1")
+        return false;
+    address->setValue(123);
+    type->setCurrentIndex(int(Type::Single));
+    if (send->isEnabled() || choice->currentIndex() != -1 || choice->itemText(0) != "Off")
+        return false;
+    choice->setCurrentIndex(0);
+    if (!send->isEnabled())
+        return false;
+    type->setCurrentIndex(int(Type::Regulating));
+    choice->setCurrentIndex(1);
     pulse->setCurrentIndex(2);
     timed->click();
     if (!type->currentText().contains("C_RC_TA_1") || choice->currentText() != "Higher" || !send->isEnabled())
@@ -188,6 +215,11 @@ int main(int argc, char **argv)
         if (!showTip(table, 2) || !QToolTip::text().contains("Single point")
             || !QToolTip::text().contains("No timestamp") || showTip(table, 2, QPoint(1, 1)))
             return 54;
+        table->scrollToItem(table->item(0, 5));
+        if (!showTip(table, 4) || !QToolTip::text().contains("Good —")
+            || !showTip(table, 5) || !QToolTip::text().contains("Spontaneous (COT 3)"))
+            return 55;
+        table->scrollToItem(table->item(0, 0));
         traffic->selectAll();
         traffic->findChild<QAction *>("copyHex")->trigger();
         const QString firstFrame = "68 0E 00 00 00 00 64 01 06 00 01 00 00 00 00 14";

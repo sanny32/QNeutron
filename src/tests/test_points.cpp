@@ -3,6 +3,7 @@
 #include "mainwindow.h"
 #include "pointtable.h"
 #include "style/appstyle.h"
+#include "style/itemdelegate.h"
 #include <QtWidgets>
 
 namespace {
@@ -194,6 +195,29 @@ int main(int argc, char **argv)
     action("addPoint")->trigger();
     if (table->rowCount() != 1 || cell(0, 1) != "Pressure" || cell(0, 2) != "M_ME_NC_1" || cell(0, 4) != "No data")
         return 2;
+    auto tip = [table](int column) {
+        return table->item(0, column)->data(ItemDelegate::DescriptionRole).toString();
+    };
+    if (!tip(PointTable::Quality).startsWith("No data") || !tip(PointTable::Cause).isEmpty())
+        return 90;
+    QIecAsdu group;
+    group.commonAddress = 1;
+    group.typeId = QIecTypeId::M_ME_NC_1;
+    group.cause.code = QIecCause::InterrogatedByGroup16;
+    QIecQuality flags;
+    flags.invalid = flags.blocked = true;
+    group.objects.append({100, QIecFloatValue{4, flags}, {}});
+    table->receive(group);
+    if (!tip(PointTable::Quality).contains("Invalid —") || !tip(PointTable::Quality).contains("\nBlocked —")
+        || !tip(PointTable::Cause).contains("group 16"))
+        return 91;
+    table->markStale();
+    if (!tip(PointTable::Quality).startsWith("Stale"))
+        return 92;
+    table->changeStation(1, 2);
+    if (!tip(PointTable::Quality).startsWith("No data") || !tip(PointTable::Cause).isEmpty())
+        return 93;
+    table->changeStation(2, 1);
     const auto path = dir.filePath("test.qns");
     if (!window.saveSession(path))
         return 3;
