@@ -33,6 +33,13 @@ bool settingsTest(const QString &path)
             auto *panel = qobject_cast<QDialog *>(QApplication::activeModalWidget());
             if (!panel || panel->parentWidget() != &dialog)
                 qFatal("Missing advanced settings dialog");
+            for (auto *label : panel->findChildren<QLabel *>()) {
+                if (label->buddy() && (label->toolTip().isEmpty() || label->toolTip() != label->buddy()->toolTip()))
+                    qFatal("Missing advanced field tooltip");
+            }
+            for (auto *box : panel->findChildren<QCheckBox *>())
+                if (box->toolTip().isEmpty())
+                    qFatal("Missing advanced checkbox tooltip");
             auto spin = [panel](QString name) { return panel->findChild<QSpinBox *>(name); };
             auto *buttons = panel->findChild<QDialogButtonBox *>();
             auto aligned = [panel](QString left, QString right) {

@@ -22,6 +22,12 @@ bool ItemDelegate::helpEvent(QHelpEvent *event, QAbstractItemView *view,
         return false;
     }
 
+    const auto description = index.data(DescriptionRole).toString();
+    if (!description.isEmpty()) {
+        QToolTip::showText(event->globalPos(), description, view->viewport(), rect);
+        return true;
+    }
+
     QStyleOptionViewItem item(option);
     initStyleOption(&item, index);
     item.rect = view->visualRect(index);

@@ -185,11 +185,9 @@ int main(int argc, char **argv)
         auto *traffic = window.findChild<QTableWidget *>("traffic");
         if (!traffic || showTip(traffic, 1) || showTip(table, 1))
             return 30;
-        const auto pointType = table->item(0, 2)->text();
-        table->item(0, 2)->setText("M_ME_NC_1");
-        if (showTip(table, 2))
+        if (!showTip(table, 2) || !QToolTip::text().contains("Single point")
+            || !QToolTip::text().contains("No timestamp") || showTip(table, 2, QPoint(1, 1)))
             return 54;
-        table->item(0, 2)->setText(pointType);
         traffic->selectAll();
         traffic->findChild<QAction *>("copyHex")->trigger();
         const QString firstFrame = "68 0E 00 00 00 00 64 01 06 00 01 00 00 00 00 14";

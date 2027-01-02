@@ -4,11 +4,49 @@
 #include "dialogs/decimalvalidator.h"
 #include "dialogs/csvfiledialog.h"
 #include "style/appstyle.h"
+#include "style/itemdelegate.h"
 #include <QtWidgets>
 #include <algorithm>
 #include <cmath>
 
 namespace {
+QString typeDescription(const QString &type)
+{
+    static const QHash<QString, QString> descriptions = {
+        {"M_SP", "Single point: off or on"},
+        {"M_DP", "Double point: intermediate, off, on or indeterminate"},
+        {"M_ST", "Step position: −64 to 63 with a movement flag"},
+        {"M_BO", "Bit string: 32 individual bits"},
+        {"M_IT", "Integrated total: accumulated 32-bit counter value"},
+        {"M_PS", "16 single points with change flags"},
+        {"M_ME_NA", "Normalized measurement: −1 to just below 1"},
+        {"M_ME_NB", "Scaled measurement: signed 16-bit integer"},
+        {"M_ME_NC", "Measurement: 32-bit floating-point number"},
+        {"M_ME_ND", "Normalized measurement without quality flags"},
+        {"M_EP_NA", "Protection equipment event"},
+        {"M_EP_NB", "Protection equipment start events"},
+        {"M_EP_NC", "Protection equipment output circuit events"}
+    };
+    if (type.size() != 9)
+        return {};
+    const auto family = type.left(4);
+    const bool multipleFormats = family == "M_ME" || family == "M_EP";
+    const bool timed = type.at(5) == 'T';
+    const bool full = timed && type.at(6) >= (multipleFormats ? 'D' : 'B');
+    QString key = family;
+    if (multipleFormats) {
+        // TA/TB/TC and TD/TE/TF encode the same three formats with different timestamps.
+        const auto format = QChar(type.at(6).unicode() - (full ? 3 : 0));
+        key += "_N" + QString(format);
+    }
+    const auto description = descriptions.value(key);
+    if (description.isEmpty())
+        return {};
+    const auto time = !timed ? "No timestamp" : full ? "Full date and time (CP56Time2a)"
+                                                    : "Minutes, seconds and milliseconds (CP24Time2a)";
+    return type + " — " + description + "\n" + time;
+}
+
 class ValueItem : public QTableWidgetItem
 {
 public:
@@ -125,7 +163,11 @@ void PointTable::display(State &state)
     auto *name = item(row, Name);
     if (name->text() != def.name)
         name->setText(def.name);
-    item(row, Type)->setText(state.wireType.isEmpty() ? def.type : state.wireType);
+    auto *type = item(row, Type);
+    if (type->text() != state.effectiveType()) {
+        type->setText(state.effectiveType());
+        type->setData(ItemDelegate::DescriptionRole, typeDescription(state.effectiveType()));
+    }
     QString text = state.reading.value;
     QVariant numeric;
     if (state.reading.discrete) {
