@@ -40,6 +40,8 @@ private:
     void removeConnection();
     void updateStatus();
 
+    QAction *_showTraffic;
+    QAction *_showEvents;
     QAction *_addStation;
     QAction *_toggle;
     QAction *_edit;

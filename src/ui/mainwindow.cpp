@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "logactions.h"
 #include "appicons.h"
 #include "apptheme.h"
 #include "style/apppalette.h"
@@ -114,6 +115,12 @@ MainWindow::MainWindow(AppTheme &theme)
     file->addAction("Save session", QKeySequence::Save, this, [this] { save(false); });
     file->addAction("Save session as…", QKeySequence::SaveAs, this, [this] { save(true); });
     file->addSeparator();
+    file->addAction("Open log…", this, [this] {
+        const auto path = QFileDialog::getOpenFileName(this, "Open log", {}, "CSV files (*.csv)");
+        if (!path.isEmpty())
+            LogActions::openLog(this, path);
+    });
+    file->addSeparator();
     file->addAction("Quit", QKeySequence::Quit, this, &QWidget::close);
     auto *menu = menuBar()->addMenu("&Connection");
     auto *add = menu->addAction(AppIcons::icon("add"), "New connection…", this, &MainWindow::configure);
@@ -178,6 +185,12 @@ MainWindow::MainWindow(AppTheme &theme)
     showBar->setCheckable(true);
     showBar->setChecked(true);
     connect(showBar, &QAction::toggled, bar, &QWidget::setVisible);
+    view->addSeparator();
+    _showTraffic = view->addAction("Traffic log", this, [this] { _current->trafficLog()->openWindow(); });
+    _showTraffic->setObjectName("showTrafficLog");
+    _showEvents = view->addAction("Events log", this, [this] { _current->eventsLog()->openWindow(); });
+    _showEvents->setObjectName("showEventsLog");
+    view->addSeparator();
     buttons->addWidget(themeButton(view, theme));
     content->addWidget(bar);
 
@@ -472,6 +485,8 @@ void MainWindow::updateStatus()
     _addStation->setEnabled(_current->root() && (!_current->settings().serial || !_current->settings().ca));
     _toggle->setText(_current->connected() ? "Disconnect" : "Connect");
     _toggle->setEnabled(_current->root());
+    _showTraffic->setEnabled(_current->root());
+    _showEvents->setEnabled(_current->root());
     _edit->setEnabled(_current->root() && !_current->busy());
     _remove->setEnabled(_current->root() && !_current->connected());
     _startTransfer->setEnabled(_current->canStartTransfer());

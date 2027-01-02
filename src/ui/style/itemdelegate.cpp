@@ -1,6 +1,9 @@
 #include "itemdelegate.h"
 #include <QAbstractItemView>
 #include <QHelpEvent>
+#include <QHeaderView>
+#include <QTableView>
+#include <QPainter>
 #include <QToolTip>
 
 ItemDelegate::ItemDelegate(QAbstractItemView *view) : QStyledItemDelegate(view)
@@ -48,4 +51,43 @@ bool ItemDelegate::helpEvent(QHelpEvent *event, QAbstractItemView *view,
     QToolTip::showText(event->globalPos(), detail.isEmpty() ? item.text : detail,
                        view->viewport(), rect);
     return true;
+}
+
+namespace {
+class RowDelegate : public ItemDelegate
+{
+public:
+    using ItemDelegate::ItemDelegate;
+
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        QStyleOptionViewItem item(option);
+        if (index.column() == 1 && index.data(Qt::UserRole).toBool())
+            item.palette.setColor(QPalette::Text, option.palette.color(QPalette::Link));
+        ItemDelegate::paint(painter, item, index);
+        painter->fillRect(option.rect.left(), option.rect.bottom(), option.rect.width(), 1,
+                          option.palette.color(QPalette::Mid));
+    }
+};
+
+}
+
+void setupTable(QTableView *view)
+{
+    view->setFrameShape(QFrame::NoFrame);
+    view->setShowGrid(false);
+    view->setItemDelegate(new RowDelegate(view));
+    view->setIconSize({14, 14});
+    auto font = view->font();
+    font.setBold(true);
+    view->horizontalHeader()->setFont(font);
+    view->horizontalHeader()->setHighlightSections(false);
+    view->verticalHeader()->hide();
+    view->verticalHeader()->setMinimumSectionSize(20);
+    view->verticalHeader()->setDefaultSectionSize(24);
+    view->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    view->horizontalHeader()->setStretchLastSection(true);
+    view->setSelectionBehavior(QAbstractItemView::SelectRows);
+    view->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    view->setWordWrap(false);
 }

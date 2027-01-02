@@ -12,3 +12,6 @@ public:
     bool helpEvent(QHelpEvent *event, QAbstractItemView *view, const QStyleOptionViewItem &option,
                    const QModelIndex &index) override;
 };
+
+class QTableView;
+void setupTable(QTableView *view);

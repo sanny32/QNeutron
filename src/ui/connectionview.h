@@ -6,7 +6,6 @@
 
 class LogActions;
 class PointTable;
-class QTableWidget;
 class QTabWidget;
 class QTreeWidgetItem;
 
@@ -37,6 +36,8 @@ public:
 
     int id() const { return _id; }
     QTabWidget *logs() const { return _logs; }
+    LogActions *trafficLog() const { return _trafficActions; }
+    LogActions *eventsLog() const { return _eventActions; }
     QTreeWidgetItem *root() const { return _root; }
     const ConnectionSettings &settings() const { return _settings; }
     bool connected() const { return _connection.hasEndpoint(); }
@@ -76,8 +77,6 @@ private:
     QString _counts;
     PointTable *_points;
     QTabWidget *_logs;
-    QTableWidget *_traffic;
-    QTableWidget *_events;
     LogActions *_trafficActions;
     LogActions *_eventActions;
     QMap<quint16, QString> _configuredStations;

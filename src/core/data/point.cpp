@@ -2,9 +2,8 @@
 #include <QtIec60870Core/qiecenums.h>
 #include <QFile>
 #include <QSaveFile>
-#include <QStringDecoder>
+#include "csvreader.h"
 #include <cmath>
-#include <utility>
 #include <QTextStream>
 
 QStringList PointDefinition::types()
@@ -64,62 +63,13 @@ bool PointCsv::write(const QString &path, const Points &points, QString &error)
 
 bool PointCsv::read(const QString &path, quint32 maxIoa, Points &points, QString &error)
 {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
-        error = file.errorString();
-        return false;
-    }
-    QStringDecoder decoder(QStringDecoder::Utf8, QStringConverter::Flag::Stateless);
-    const QString text = decoder(file.readAll());
-    if (decoder.hasError() || file.error() != QFileDevice::NoError) {
-        error = "Cannot read CSV as UTF-8.";
-        return false;
-    }
-    const auto header = text.section('\n', 0, 0);
-    const QChar separator = header.contains(';') ? ';' : ',';
     Points loaded;
-    QStringList columns, fields;
-    QString field;
-    bool inQuotes = false, closed = false;
-    int record = 1;
-    auto fail = [&](QString reason) {
-        error = QString("CSV record %1: %2").arg(record).arg(reason);
-        return false;
-    };
-    for (qsizetype i = 0; i <= text.size(); ++i) {
-        const QChar c = i == text.size() ? QChar('\n') : text[i];
-        if (inQuotes) {
-            if (c != '"')
-                field += c;
-            else if (i + 1 < text.size() && text[i + 1] == '"') {
-                field += c;
-                ++i;
-            } else {
-                inQuotes = false;
-                closed = true;
-            }
-            continue;
-        }
-        if (c == '"' && field.isEmpty() && !closed) {
-            inQuotes = true;
-            continue;
-        }
-        if (c != separator && c != '\n' && c != '\r') {
-            if (closed || c == '"')
-                return fail("Invalid quotes.");
-            field += c;
-            continue;
-        }
-        fields.append(field);
-        field.clear();
-        closed = false;
-        if (c == separator)
-            continue;
-        if (c == '\r' && i + 1 < text.size() && text[i + 1] == '\n')
-            ++i;
-        const auto row = std::exchange(fields, {});
-        if (row.size() == 1 && row.first().isEmpty())
-            continue;
+    QStringList columns;
+    const bool success = readCsvFile(path, error, [&](const QStringList &row, QString &reason) {
+        auto fail = [&](QString message) {
+            reason = message;
+            return false;
+        };
         if (columns.isEmpty()) {
             for (const auto &name : row) {
                 const auto key = name.trimmed().toLower();
@@ -155,10 +105,14 @@ bool PointCsv::read(const QString &path, quint32 maxIoa, Points &points, QString
             point.onText = get("ontext").trimmed();
             loaded.insert(ioa, point);
         }
-        ++record;
+        return true;
+    });
+    if (!success)
+        return false;
+    if (loaded.isEmpty()) {
+        error = "No points found.";
+        return false;
     }
-    if (inQuotes || loaded.isEmpty())
-        return fail(inQuotes ? "Unclosed quote." : "No points found.");
     points = std::move(loaded);
     return true;
 }

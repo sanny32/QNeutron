@@ -6,83 +6,13 @@
 #include "style/appstyle.h"
 #include "dialogs/commanddialog.h"
 #include "pointtable.h"
-#include "iec60870/trafficdecoder.h"
 #include <QtWidgets>
 
 namespace {
 
-class RowDelegate : public ItemDelegate
-{
-public:
-    using ItemDelegate::ItemDelegate;
-
-    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
-    {
-        QStyleOptionViewItem item(option);
-        if (index.column() == 1 && index.data(Qt::UserRole).toBool())
-            item.palette.setColor(QPalette::Text, option.palette.color(QPalette::Link));
-        ItemDelegate::paint(painter, item, index);
-        painter->fillRect(option.rect.left(), option.rect.bottom(), option.rect.width(), 1,
-                          option.palette.color(QPalette::Mid));
-    }
-};
-
 QString now()
 {
     return QTime::currentTime().toString("HH:mm:ss.zzz");
-}
-
-void setupTable(QTableWidget *view)
-{
-    view->setFrameShape(QFrame::NoFrame);
-    view->setShowGrid(false);
-    view->setItemDelegate(new RowDelegate(view));
-    view->setIconSize({14, 14});
-    auto font = view->font();
-    font.setBold(true);
-    view->horizontalHeader()->setFont(font);
-    view->horizontalHeader()->setHighlightSections(false);
-    view->verticalHeader()->hide();
-    view->verticalHeader()->setMinimumSectionSize(20);
-    view->verticalHeader()->setDefaultSectionSize(24);
-    view->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    view->horizontalHeader()->setStretchLastSection(true);
-    view->setSelectionBehavior(QAbstractItemView::SelectRows);
-    view->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    view->setWordWrap(false);
-}
-
-QTableWidget *table(const QStringList &headers)
-{
-    auto *view = new QTableWidget(0, headers.size());
-    view->setHorizontalHeaderLabels(headers);
-    setupTable(view);
-    return view;
-}
-
-void writeRow(QTableWidget *view, int row, const QStringList &fields)
-{
-    if (row == view->rowCount())
-        view->insertRow(row);
-    for (int i = 0; i < fields.size(); ++i) {
-        if (!view->item(row, i)) {
-            auto *cell = new QTableWidgetItem;
-            cell->setFlags(cell->flags() & ~Qt::ItemIsEditable);
-            view->setItem(row, i, cell);
-        }
-        view->item(row, i)->setText(fields[i]);
-    }
-}
-
-void appendLog(QTableWidget *view, const QStringList &fields)
-{
-    auto *scroll = view->verticalScrollBar();
-    const bool follow = scroll->value() == scroll->maximum();
-    if (view->rowCount() >= 2000)
-        view->removeRow(0);
-    writeRow(view, view->rowCount(), fields);
-    if (follow)
-        view->scrollToBottom();
 }
 }
 
@@ -111,19 +41,8 @@ ConnectionView::ConnectionView()
     auto tabFont = _logs->font();
     tabFont.setBold(true);
     _logs->tabBar()->setFont(tabFont);
-    _traffic = table({"Time", "RX/TX", "Format", "ASDU", "CA", "Summary"});
-    _traffic->setColumnWidth(0, 150);
-    _traffic->setColumnWidth(1, 85);
-    _traffic->setColumnWidth(3, 172);
-    _traffic->setColumnWidth(4, 76);
-    _traffic->verticalHeader()->setDefaultSectionSize(27);
-    _events = table({"Time", "Event"});
-    _logs->addTab(_traffic, "Traffic");
-    _logs->addTab(_events, "Events");
-    _traffic->setObjectName("traffic");
-    _events->setObjectName("events");
-    _trafficActions = new LogActions(_traffic, _logs, true);
-    _eventActions = new LogActions(_events, _logs, false);
+    _trafficActions = new LogActions(_logs, true);
+    _eventActions = new LogActions(_logs, false);
     connect(&_connection, &ConnectionController::busyChanged, this, [this](bool busy) {
         if (!busy) {
             _runningPoll = 0;
@@ -157,6 +76,7 @@ void ConnectionView::attach(QTreeWidgetItem *root, const SessionConnection &conn
     _id = connection.id;
     _settings = connection.settings;
     _root->setText(0, _settings.displayName());
+    _logs->setWindowTitle(_settings.displayName());
     _ca = _settings.ca;
     _points->selectStation(_ca, _settings.maxIoa());
     qDeleteAll(_timers);
@@ -215,6 +135,7 @@ void ConnectionView::setConnectionName(const QString &name)
 {
     _settings.name = name;
     _root->setText(0, _settings.displayName());
+    _logs->setWindowTitle(_settings.displayName());
 }
 
 void ConnectionView::applySettings(const ConnectionSettings &settings)
@@ -232,10 +153,8 @@ void ConnectionView::applySettings(const ConnectionSettings &settings)
     attach(_root, entry);
     const auto change = QString("Settings changed: %1 → %2").arg(previous, targetName(_ca));
     logEvent(change);
-    if (_traffic->rowCount()) {
-        appendLog(_traffic, {now(), {}, {}, {}, {}, change});
-        _trafficActions->recordLastRow();
-    }
+    if (!_trafficActions->empty())
+        _trafficActions->append({now(), {}, {}, {}, {}, change});
 }
 
 SessionConnection ConnectionView::snapshot() const
@@ -587,8 +506,7 @@ void ConnectionView::setReady(bool active)
 
 void ConnectionView::logEvent(const QString &message)
 {
-    appendLog(_events, {now(), message});
-    _eventActions->recordLastRow();
+    _eventActions->append({now(), message});
 }
 
 void ConnectionView::logFrame(const QByteArray &frame, bool incoming)
@@ -596,15 +514,7 @@ void ConnectionView::logFrame(const QByteArray &frame, bool incoming)
     const auto stats = _connection.statistics();
     _counts = QString("  |   RX %1    TX %2").arg(stats.framesReceived).arg(stats.framesSent);
     emit countsChanged();
-    const auto decoded = TrafficDecoder::decode(frame, _settings);
-    appendLog(_traffic, {now(), incoming ? "RX" : "TX", decoded.format, decoded.type,
-                         decoded.ca, decoded.summary});
-    const int row = _traffic->rowCount() - 1;
-    _traffic->item(row, 0)->setData(Qt::UserRole, frame);
-    _traffic->item(row, 1)->setData(Qt::UserRole, !incoming);
-    _trafficActions->recordLastRow();
-    if (!decoded.type.isEmpty())
-        _traffic->item(row, 5)->setToolTip(decoded.summary + "\n" + QString::fromLatin1(frame.toHex(' ')));
+    _trafficActions->appendFrame(now(), incoming, frame, _settings);
 }
 
 QTreeWidgetItem *ConnectionView::station(quint16 ca)

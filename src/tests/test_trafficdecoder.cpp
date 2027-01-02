@@ -77,5 +77,35 @@ int main()
     const auto cancel = TrafficDecoder::decode(QByteArray::fromHex("680a0a685301002d01082a0102813816"), settings);
     if (!cancel.summary.contains("Cancel selection, value=On"))
         return 12;
+    QList<TrafficDecoder::Field> fields;
+    const auto custom = TrafficDecoder::decode(QByteArray::fromHex("680a0a685390016401062a0000249d16"), settings, &fields);
+    if (custom.typeId != 100 || custom.cot != 6 || custom.addresses != QList<quint32>{0}
+        || fields.size() != 4 || fields[0].name != "FT1.2" || fields[0].size != 7
+        || fields[1].offset != 7 || fields[1].size != 7 || fields[2].offset != 14
+        || fields[1].children.last().children.first().size != 2
+        || fields[1].children.last().children.last().offset != 13)
+        return 13;
+    TrafficDecoder::decode(QByteArray::fromHex("104001004116"), settings, &fields);
+    if (fields.size() != 3 || fields[0].children.last().value != "1" || fields[1].value != "41 (OK)")
+        return 14;
+    TrafficDecoder::decode(QByteArray::fromHex("e5"), settings, &fields);
+    if (fields.size() != 1 || fields.first().value != "ACK")
+        return 15;
+    TrafficDecoder::decode(QByteArray::fromHex("680407000000"), {}, &fields);
+    if (fields.size() != 1 || fields.first().children.last().value != "STARTDT act")
+        return 16;
+    TrafficDecoder::decode(QByteArray::fromHex("680401000600"), {}, &fields);
+    if (fields.first().value != "S" || fields.first().children.last().value != "3")
+        return 17;
+    TrafficDecoder::decode(QByteArray::fromHex("6810000002000b0103000100e90300341280"), {}, &fields);
+    if (fields.size() != 2 || fields[1].children.last().children.size() != 3)
+        return 18;
+    const auto parts = fields[1].children.last().children;
+    if (parts[1].offset != 15 || parts[1].size != 2 || parts[1].value != "4660"
+        || parts[2].offset != 17 || parts[2].size != 1 || parts[2].value != "Invalid")
+        return 19;
+    TrafficDecoder::decode(QByteArray::fromHex("6804"), {}, &fields);
+    if (fields.size() != 1 || fields.first().name != "Raw frame")
+        return 20;
     return 0;
 }

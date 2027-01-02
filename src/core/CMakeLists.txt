@@ -1,4 +1,6 @@
 add_library(qneutron_core STATIC
+    data/csvreader.cpp
+    data/csvreader.h
     data/point.cpp
     data/point.h
     data/statuskind.h

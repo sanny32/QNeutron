@@ -42,3 +42,8 @@ add_executable(test_points test_points.cpp ../app/resources.qrc)
 target_link_libraries(test_points PRIVATE qneutron_ui)
 add_test(NAME points COMMAND test_points -platform offscreen)
 set_tests_properties(points PROPERTIES TIMEOUT 20)
+
+add_executable(test_logs test_logs.cpp ../app/resources.qrc)
+target_link_libraries(test_logs PRIVATE qneutron_ui)
+add_test(NAME logs COMMAND test_logs -platform offscreen)
+set_tests_properties(logs PROPERTIES TIMEOUT 20)
