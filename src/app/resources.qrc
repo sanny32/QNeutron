@@ -7,6 +7,7 @@
         <file alias="zap.svg">res/icons/zap.svg</file>
         <file alias="theme.svg">res/icons/theme.svg</file>
         <file alias="open-window.svg">res/icons/open-window.svg</file>
+        <file alias="filter.svg">res/icons/filter.svg</file>
         <file alias="search.svg">res/icons/search.svg</file>
         <file alias="clock.svg">res/icons/clock.svg</file>
         <file alias="command.svg">res/icons/command.svg</file>

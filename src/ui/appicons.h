@@ -28,6 +28,7 @@ QIcon applicationIcon();
 /// \return Icon; null when the resource does not exist.
 ///
 QIcon icon(const QString &name);
+QIcon accentIcon(const QString &name);
 
 ///
 /// \brief Builds an icon whose outline takes the colour of a status, and the disabled text colour when disabled.

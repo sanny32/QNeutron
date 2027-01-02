@@ -369,6 +369,12 @@ void LogActions::setupFilters()
 
 struct LogActions::FilterForm
 {
+    struct Term {
+        QString key;
+        QLineEdit *edit;
+        QString *value;
+    };
+    QList<Term> terms;
     QList<QPair<QString, QWidget *>> rows;
     QList<QLineEdit *> inputs;
     QList<QComboBox *> boxes;
@@ -389,6 +395,8 @@ struct LogActions::FilterForm
             }
             rows.append({label, input});
             inputs.append(input);
+            if (name != "logSearch")
+                terms.append({label == "ASDU" ? QStringLiteral("type") : label.toLower(), input, &value});
             connect(input, &QLineEdit::textChanged, dialog, [&value](const QString &text) { value = text.trimmed(); });
             return input;
         };
@@ -414,6 +422,103 @@ struct LogActions::FilterForm
             edit("logIoa", "IOA", draft.ioa, 16777215);
             edit("logCot", "COT", draft.cot, 63);
         }
+    }
+
+    QToolButton *createPopup(QDialog *dialog, Filters &draft)
+    {
+        auto *button = new QToolButton(dialog);
+        button->setObjectName("trafficFilters");
+        button->setAutoRaise(true);
+        button->setIconSize({20, 20});
+        button->setFixedSize(34, 34);
+        button->setAccessibleName("Traffic filters");
+        auto *popup = new QFrame(button, Qt::Popup);
+        popup->setObjectName("trafficFilterPopup");
+        popup->setAttribute(Qt::WA_WindowPropagation);
+        popup->setAttribute(Qt::WA_NoMouseReplay);
+        popup->setFrameShape(QFrame::StyledPanel);
+        popup->setMinimumWidth(280);
+        auto *form = new QFormLayout(popup);
+        form->setContentsMargins(14, 12, 14, 12);
+        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        for (const auto &[label, field] : rows)
+            if (field != search && qobject_cast<QLineEdit *>(field))
+                form->addRow(label, field);
+
+        connect(button, &QToolButton::clicked, popup, [button, popup, first = terms.first().edit] {
+            popup->adjustSize();
+            const auto area = button->screen()->availableGeometry();
+            auto pos = button->mapToGlobal(QPoint(button->width() - popup->width(), button->height()));
+            pos.setX(qBound(area.left(), pos.x(), area.right() + 1 - popup->width()));
+            if (pos.y() + popup->height() > area.bottom() + 1)
+                pos.setY(button->mapToGlobal(QPoint()).y() - popup->height());
+            popup->move(pos);
+            popup->show();
+            first->setFocus();
+            first->selectAll();
+        });
+        for (auto key : {Qt::Key_Escape, Qt::Key_Return, Qt::Key_Enter})
+            new QShortcut(QKeySequence(key), popup, [popup] { popup->close(); });
+
+        // Both editors update the same filter values. Block the mirror's signals
+        // so each change only runs the table filter once.
+        const auto normal = AppIcons::icon("filter");
+        const auto active = AppIcons::accentIcon("filter");
+        auto indicate = [button, terms = terms, normal, active] {
+            const int count = std::count_if(terms.begin(), terms.end(), [](const Term &term) {
+                return !term.value->isEmpty();
+            });
+            button->setIcon(count ? active : normal);
+            button->setToolTip(count ? QString("Traffic filters (%1)").arg(count) : QStringLiteral("Traffic filters"));
+        };
+        auto compose = [terms = terms, search = search, &draft, indicate] {
+            QStringList parts;
+            if (!draft.search.isEmpty())
+                parts.append(draft.search);
+            for (const auto &term : terms)
+                if (!term.value->isEmpty())
+                    parts.append(term.key + ":" + *term.value);
+            const QSignalBlocker blocker(search);
+            search->setText(parts.join(' '));
+            indicate();
+        };
+        for (const auto &term : terms)
+            connect(term.edit, &QLineEdit::textChanged, dialog, compose);
+        compose();
+        connect(search, &QLineEdit::textChanged, dialog, [terms = terms, &draft, indicate](const QString &text) {
+            static const QRegularExpression token(R"((?<!\S)(type|ca|ioa|cot):(\w+)(?=\s|$))",
+                                                  QRegularExpression::CaseInsensitiveOption);
+            for (const auto &term : terms)
+                term.value->clear();
+            QStringList plain;
+            qsizetype start = 0;
+            auto matches = token.globalMatch(text);
+            while (matches.hasNext()) {
+                const auto match = matches.next();
+                for (const auto &term : terms) {
+                    if (term.key != match.captured(1).toLower())
+                        continue;
+                    auto value = match.captured(2);
+                    int pos = 0;
+                    if (term.edit->validator() && term.edit->validator()->validate(value, pos) != QValidator::Acceptable)
+                        break;
+                    *term.value = value;
+                    const auto part = text.mid(start, match.capturedStart() - start).trimmed();
+                    if (!part.isEmpty())
+                        plain.append(part);
+                    start = match.capturedEnd();
+                    break;
+                }
+            }
+            plain.append(text.mid(start).trimmed());
+            draft.search = plain.join(' ').trimmed();
+            for (const auto &term : terms) {
+                const QSignalBlocker blocker(term.edit);
+                term.edit->setText(*term.value);
+            }
+            indicate();
+        });
+        return button;
     }
 };
 
@@ -476,27 +581,15 @@ void LogActions::openWindow()
     row->setSpacing(8);
     toolbar->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     row->addWidget(toolbar);
-    for (const auto &[label, input] : fields.rows) {
-        if (input == fields.search) {
-            input->setMinimumWidth(140);
-            input->setMaximumWidth(420);
-            fields.search->setPlaceholderText(_traffic ? "Search traffic…" : "Search events…");
-            row->addWidget(input, 3);
-        } else if (qobject_cast<QComboBox *>(input)) {
-            row->addWidget(input);
-        } else {
-            auto *caption = new QLabel(label);
-            caption->setBuddy(input);
-            row->addWidget(caption);
-            auto *edit = qobject_cast<QLineEdit *>(input);
-            const auto *range = qobject_cast<const QIntValidator *>(edit->validator());
-            const QString sample = range ? QString::number(range->top()) : edit->placeholderText();
-            edit->setMinimumWidth(edit->fontMetrics().horizontalAdvance(sample) + 32);
-            row->addWidget(edit, range ? 1 : 2);
-        }
-    }
-    if (!_traffic)
-        row->addStretch();
+    fields.search->setMinimumWidth(140);
+    fields.search->setMaximumWidth(420);
+    fields.search->setPlaceholderText(_traffic ? "Search traffic…" : "Search events…");
+    row->addWidget(fields.search, 1);
+    for (auto *box : fields.boxes)
+        row->addWidget(box);
+    if (_traffic)
+        row->addWidget(fields.createPopup(dialog, _windowFilters));
+    row->addStretch();
 
     auto refresh = [this, table] { filter(table, _windowFilters); };
     for (auto *input : fields.inputs)

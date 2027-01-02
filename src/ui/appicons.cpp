@@ -29,7 +29,7 @@ constexpr int kDarkAccentLightening = 140;
 ///
 /// \brief Where an icon takes the colour that replaces \c currentColor; Accent is the status colour while enabled.
 ///
-enum class Tint { Palette, Status, Accent };
+enum class Tint { Palette, Status, Accent, ThemeAccent };
 
 ///
 /// \brief Icon engine rendering an SVG whose \c currentColor is resolved at paint time.
@@ -150,6 +150,8 @@ QColor TintedSvgEngine::colorFor(QIcon::Mode mode) const
     const QPalette palette = QGuiApplication::palette();
     if (mode == QIcon::Disabled)
         return palette.color(QPalette::Disabled, QPalette::WindowText);
+    if (_tint == Tint::ThemeAccent)
+        return palette.color(QPalette::Accent);
     if (_tint == Tint::Accent)
         return AppColors::status(_status);
     if (_accent.isValid())
@@ -230,6 +232,11 @@ QIcon applicationIcon()
 QIcon icon(const QString &name)
 {
     return tinted(readSvg(name), Tint::Palette);
+}
+
+QIcon accentIcon(const QString &name)
+{
+    return tinted(readSvg(name), Tint::ThemeAccent);
 }
 
 ///

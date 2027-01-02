@@ -129,15 +129,16 @@ int main(int argc, char **argv)
             && qAbs(search->geometry().center().y() - bar->geometry().center().y()) <= 1
             && !dialog->findChild<QPushButton *>("resetLogFilters");
     };
-    window->resize(920, 300);
+    window->resize(760, 340);
     app.processEvents();
-    for (auto *input : window->findChildren<QLineEdit *>()) {
-        const auto *range = qobject_cast<const QIntValidator *>(input->validator());
-        if (range && input->width() < input->fontMetrics().horizontalAdvance(QString::number(range->top())) + 24)
-            return 35;
-    }
-    if (!aligned(window))
+    auto *funnel = window->findChild<QToolButton *>("trafficFilters");
+    auto *popup = window->findChild<QFrame *>("trafficFilterPopup");
+    auto *search = window->findChild<QLineEdit *>("logSearch");
+    auto *ioa = window->findChild<QLineEdit *>("logIoa");
+    if (!aligned(window) || !funnel || !funnel->isVisible() || funnel->icon().isNull()
+        || !popup || popup->isVisible() || ioa->isVisible() || window->width() > 760)
         return 29;
+    const auto normal = funnel->icon().cacheKey();
     for (auto name : {"pauseLog", "recordLog", "saveLog", "clearLog", "logSettings"}) {
         auto *button = toolbar->findChild<QToolButton *>(name);
         if (!button || !button->isVisible() || button->icon().isNull() || !button->defaultAction()
@@ -148,13 +149,33 @@ int main(int argc, char **argv)
     auto *expanded = window->findChild<QTableView *>("trafficWindow");
     if (!expanded || expanded->model() != table->model() || log->findChildren<QDialog *>("logWindow").size() != 1)
         return 22;
-    window->findChild<QLineEdit *>("logIoa")->setText("1002");
+    funnel->click();
+    app.processEvents();
+    if (!popup->isVisible() || !ioa->isVisible())
+        return 35;
+    ioa->setText("1002");
+    popup->close();
+    if (search->text() != "ioa:1002" || funnel->icon().cacheKey() == normal)
+        return 40;
+    search->setText("first ca:1 ioa:1002 cot:3 type:1");
+    if (window->findChild<QLineEdit *>("logCa")->text() != "1"
+        || window->findChild<QLineEdit *>("logCot")->text() != "3"
+        || window->findChild<QLineEdit *>("logAsdu")->text() != "1")
+        return 41;
+    if (expanded->isRowHidden(0))
+        return 42;
+    search->setText("ioa:999");
+    if (!expanded->isRowHidden(0) || ioa->text() != "999")
+        return 43;
+    search->setText("ioa:1002");
     if (expanded->isRowHidden(0) || !expanded->isRowHidden(1) || table->isRowHidden(1))
         return 23;
     log->appendFrame("third", false, start, {});
     if (!expanded->isRowHidden(2) || table->isRowHidden(2))
         return 27;
-    window->findChild<QLineEdit *>("logIoa")->clear();
+    search->clear();
+    if (!ioa->text().isEmpty() || funnel->icon().cacheKey() != normal)
+        return 44;
     if (expanded->isRowHidden(2))
         return 28;
     table->removeRow(2);
@@ -165,7 +186,7 @@ int main(int argc, char **argv)
     if (!eventWindow || !eventWindow->findChild<QTableView *>("eventsWindow") || eventWindow->findChild<QComboBox *>())
         return 24;
     app.processEvents();
-    if (!aligned(eventWindow))
+    if (!aligned(eventWindow) || eventWindow->findChild<QToolButton *>("trafficFilters"))
         return 34;
     auto *pauseButton = eventWindow->findChild<QToolButton *>("pauseLog");
     const auto pauseIcon = pauseButton->icon().cacheKey();
