@@ -102,11 +102,10 @@ void AppTheme::applyPalette()
     _applied = true;
     auto palette = AppPalette::build(dark);
     QApplication::setPalette(palette);
-    if (!dark) {
-        palette.setColor(QPalette::Highlight, QColor(0xd7e6fb));
-        palette.setColor(QPalette::HighlightedText, palette.color(QPalette::Text));
-    }
-    QApplication::setPalette(palette, "QTreeWidget");
-    QApplication::setPalette(palette, "QTableWidget");
+    palette.setColor(QPalette::Highlight, dark ? QColor(0x57351f) : QColor(0xfff0e0));
+    palette.setColor(QPalette::HighlightedText, palette.color(QPalette::Text));
+    for (const char *widget : {"QTreeWidget", "QTableWidget", "QMenu", "QListView",
+                               "QLineEdit", "QAbstractSpinBox", "QPlainTextEdit", "QTextEdit"})
+        QApplication::setPalette(palette, widget);
     emit schemeChanged(dark);
 }

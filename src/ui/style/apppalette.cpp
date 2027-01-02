@@ -27,34 +27,34 @@ struct Scheme
     QColor disabledText;
     QColor border;
     QColor highlight;
-    QColor highlightedText;
+    QColor accent;
     QColor link;
     QColor toolTipBase;
 };
 
 ///
-/// \brief Returns the dark scheme: neutral charcoal surfaces with a blue accent.
+/// \brief Returns the dark scheme: neutral charcoal surfaces with an orange accent.
 /// \return Dark base colours.
 ///
 Scheme darkScheme()
 {
     return {
         QColor(0x202020), QColor(0x181818), QColor(0x242424), QColor(0x2c2c2c),
-        QColor(0xf0f0f0), QColor(0x828282), QColor(0x3c3c3c), QColor(0x1d63c9),
-        QColor(0xffffff), QColor(0x60a5fa), QColor(0x2c2c2c),
+        QColor(0xf0f0f0), QColor(0x828282), QColor(0x3c3c3c), QColor(0xff8c26),
+        QColor(0xff8c26), QColor(0xff8c26), QColor(0x2c2c2c),
     };
 }
 
 ///
-/// \brief Returns the light scheme: neutral grey surfaces with a blue accent.
+/// \brief Returns the light scheme: neutral grey surfaces with an orange accent.
 /// \return Light base colours.
 ///
 Scheme lightScheme()
 {
     return {
         QColor(0xf1f3f6), QColor(0xffffff), QColor(0xf7f8fa), QColor(0xfbfbfc),
-        QColor(0x111827), QColor(0x9ca3af), QColor(0xd4d8de), QColor(0x2563eb),
-        QColor(0xffffff), QColor(0x2563eb), QColor(0xffffff),
+        QColor(0x111827), QColor(0x9ca3af), QColor(0xd4d8de), QColor(0xe66a00),
+        QColor(0xf58220), QColor(0xb34b00), QColor(0xffffff),
     };
 }
 
@@ -87,8 +87,8 @@ QPalette build(bool dark)
     palette.setColor(QPalette::Dark, dark ? scheme.base.darker(130) : scheme.border.darker(120));
     palette.setColor(QPalette::Shadow, dark ? QColor(0x080808) : scheme.border.darker(150));
     palette.setColor(QPalette::Highlight, scheme.highlight);
-    palette.setColor(QPalette::HighlightedText, scheme.highlightedText);
-    palette.setColor(QPalette::Accent, scheme.highlight);
+    palette.setColor(QPalette::HighlightedText, QColor(0x111827));
+    palette.setColor(QPalette::Accent, scheme.accent);
     palette.setColor(QPalette::Link, scheme.link);
     palette.setColor(QPalette::LinkVisited, scheme.link);
     palette.setColor(QPalette::ToolTipBase, scheme.toolTipBase);
@@ -100,7 +100,6 @@ QPalette build(bool dark)
     palette.setColor(QPalette::Disabled, QPalette::Base, scheme.window);
     palette.setColor(QPalette::Disabled, QPalette::Highlight, scheme.border);
     palette.setColor(QPalette::Inactive, QPalette::Highlight, scheme.highlight);
-    palette.setColor(QPalette::Inactive, QPalette::HighlightedText, scheme.highlightedText);
     return palette;
 }
 

@@ -36,6 +36,33 @@
 #include <QtIec104/qiec104serversession.h>
 #include <QtIec60870Core/qiecslaveapplication.h>
 
+///
+/// \brief Checks the primary action independently of the current pointer position.
+///
+static bool primaryButtonMatches(QPushButton *button, QStyle::State state, QColor background)
+{
+    QStyleOptionButton option;
+    option.initFrom(button);
+    option.state = QStyle::State_Enabled | state;
+    option.text = button->text();
+    QImage image(button->size(), QImage::Format_RGB32);
+    image.fill(Qt::black);
+    QPainter painter(&image);
+    button->style()->drawControl(QStyle::CE_PushButton, &option, &painter, button);
+    painter.end();
+    if (image.pixelColor(image.width() / 4, image.height() / 4) != background
+        || image.pixelColor(image.width() / 4, image.height() * 3 / 4) != background)
+        return false;
+    for (int y = 0; y < image.height(); ++y) {
+        for (int x = image.width() / 4; x < image.width() * 3 / 4; ++x) {
+            const auto pixel = image.pixelColor(x, y);
+            if (pixel.red() > 235 && pixel.green() > 235 && pixel.blue() > 235)
+                return true;
+        }
+    }
+    return false;
+}
+
 static bool testCommandDialog()
 {
     using Type = ControlCommand::Type;
@@ -354,7 +381,49 @@ int main(int argc, char **argv)
                     }
                 }
             }
-            if (i == 1 && tree->palette().color(QPalette::Highlight) != QColor(0xd7e6fb))
+            auto *filter = window.findChild<QComboBox *>("pointQuality");
+            if (!filter || filter->count() < 2)
+                return 57;
+            filter->showPopup();
+            auto *list = filter->view();
+            list->setCurrentIndex(list->model()->index(1, 0));
+            app.processEvents();
+            const auto popup = list->viewport()->grab().toImage();
+            const auto selected = list->visualRect(list->currentIndex()).intersected(list->viewport()->rect());
+            const auto point = QPoint(selected.right() - 8, selected.center().y()) * popup.devicePixelRatio();
+            filter->hidePopup();
+            if (!popup.valid(point) || popup.pixelColor(point) != table->palette().color(QPalette::Highlight)
+                || list->palette().highlightedText() != table->palette().highlightedText())
+                return 58;
+            const bool dark = AppPalette::isDark(tree->palette());
+            QMenu context(&window);
+            context.addAction("Group interrogation...");
+            auto *action = context.addAction("Counter interrogation...");
+            context.addAction("Read point...");
+            context.ensurePolished();
+            context.adjustSize();
+            context.setActiveAction(action);
+            const auto menuImage = context.grab().toImage();
+            const auto row = context.actionGeometry(action);
+            const int itemY = qRound(row.center().y() * menuImage.devicePixelRatio());
+            const int adjacentY = qRound(context.actionGeometry(context.actions().first()).center().y()
+                                         * menuImage.devicePixelRatio());
+            for (int x : {0, menuImage.width() - 1}) {
+                if (menuImage.pixelColor(x, itemY) != menuImage.pixelColor(x, adjacentY))
+                    return 61;
+            }
+            const auto samplePoint = QPoint(row.right() - 8, row.center().y()) * menuImage.devicePixelRatio();
+            if (menuImage.pixelColor(samplePoint) != table->palette().color(QPalette::Highlight)
+                || context.palette().highlightedText() != table->palette().highlightedText())
+                return 56;
+            for (int y : {row.top(), row.bottom()}) {
+                const auto edge = QPoint(row.center().x(), y) * menuImage.devicePixelRatio();
+                if (menuImage.pixelColor(edge) != menuImage.pixelColor(samplePoint))
+                    return 59;
+            }
+            if (tree->palette().color(QPalette::Highlight) != QColor(dark ? 0x57351f : 0xfff0e0)
+                || tree->palette().highlightedText() != tree->palette().text()
+                || app.palette().color(QPalette::Accent) != QColor(dark ? 0xff8c26 : 0xf58220))
                 return 51;
             auto *tabs = window.findChild<QTabBar *>();
             for (int active : {1, 0}) {
@@ -364,9 +433,9 @@ int main(int argc, char **argv)
                     const auto rect = tabs->tabRect(index);
                     return image.pixelColor(QPoint(rect.center().x(), rect.bottom() - offset) * image.devicePixelRatio());
                 };
-                if (sample(active, 0) != tabs->palette().color(QPalette::Window)
+                if (sample(active, 0) != tabs->palette().color(QPalette::Accent)
                     || sample(1 - active, 0) != tabs->palette().color(QPalette::Mid)
-                    || sample(active, 3) != sample(active, 0)
+                    || sample(active, 3) != tabs->palette().color(QPalette::Window)
                     || sample(1 - active, 3) != tabs->palette().color(QPalette::Base))
                     return 43;
             }
@@ -386,7 +455,7 @@ int main(int argc, char **argv)
                 return image;
             };
             const auto focus = QStyle::State_HasFocus | QStyle::State_KeyboardFocusChange;
-            for (QAbstractItemView *view : QList<QAbstractItemView *>{tree, events, traffic, table}) {
+            for (QAbstractItemView *view : QList<QAbstractItemView *>{tree, events, traffic, table, list}) {
                 if (renderRow(view, focus) != renderRow(view, QStyle::State_None)
                     || renderRow(view, focus | QStyle::State_Selected) != renderRow(view, QStyle::State_Selected))
                     return 29;
@@ -441,10 +510,16 @@ int main(int argc, char **argv)
                 if (!AppPalette::isDark(dialog.palette()) && host->palette().color(QPalette::Base) != Qt::white)
                     return 47;
                 host->setFocus();
+                host->selectAll();
                 app.processEvents();
-                const auto image = ok->grab().toImage();
-                if (image.pixelColor(image.width() / 4, image.height() / 4)
-                    != image.pixelColor(image.width() / 4, image.height() * 3 / 4))
+                for (auto *edit : dialog.findChildren<QLineEdit *>()) {
+                    if (edit->palette().highlight() != table->palette().highlight()
+                        || edit->palette().highlightedText() != table->palette().highlightedText())
+                        return 60;
+                }
+                if (!primaryButtonMatches(ok, QStyle::State_None, QColor(0xc45100))
+                    || !primaryButtonMatches(ok, QStyle::State_MouseOver, QColor(0xd95c00))
+                    || !primaryButtonMatches(ok, QStyle::State_Sunken | QStyle::State_MouseOver, QColor(0xa64500)))
                     return 16;
                 host->clear();
                 if (ok->isEnabled())

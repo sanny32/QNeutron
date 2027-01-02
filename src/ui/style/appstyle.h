@@ -23,7 +23,7 @@ class QStyleOptionViewItem;
 /// - \c separator (bool) on a one-pixel StyledPanel QFrame draws a line in the mid colour,
 ///   which stays subtle in both themes unlike QFrame::HLine;
 /// - \c accent ("success") on a QPushButton draws a tinted, outlined button; ("primary") fills it with
-///   the solid palette accent for the main action of a dialog;
+///   orange and uses white text for the main action of a dialog;
 /// - \c toolbar (bool) on a QPushButton, QToolButton or QLineEdit makes it larger, for the main toolbar;
 /// - \c menuOnly (bool) on a toolbar QToolButton draws its main action disabled while keeping the menu arrow active.
 ///

@@ -152,9 +152,9 @@ void drawInputFrame(const QStyleOption *option, QPainter *painter)
     const bool enabled = option->state.testFlag(QStyle::State_Enabled);
     QColor border = palette.color(QPalette::Mid);
     if (enabled && option->state.testFlag(QStyle::State_HasFocus))
-        border = palette.color(QPalette::Link);
+        border = palette.color(QPalette::Accent);
     else if (enabled && option->state.testFlag(QStyle::State_MouseOver))
-        border = withAlpha(palette.color(QPalette::Link), 150);
+        border = withAlpha(palette.color(QPalette::Accent), 150);
     drawSurface(painter, option->rect, palette.color(enabled ? QPalette::Base : QPalette::Window), border);
 }
 
@@ -177,7 +177,7 @@ void drawToolbarBackground(const QStyleOption &option, QPainter *painter)
     if (!pressed && !option.state.testFlag(QStyle::State_MouseOver))
         return;
 
-    const auto fill = withAlpha(option.palette.color(QPalette::Link), pressed ? 48 : 25);
+    const auto fill = withAlpha(option.palette.color(QPalette::Accent), pressed ? 48 : 25);
     drawSurface(painter, option.rect, fill, Qt::transparent);
 }
 
@@ -193,24 +193,24 @@ void drawButton(const QStyleOption *option, QPainter *painter, bool primary)
     QColor fill = palette.color(enabled ? QPalette::Button : QPalette::Window);
     QColor border = palette.color(QPalette::Mid);
     if (primary && enabled) {
-        fill = palette.color(QPalette::Highlight);
+        fill = QColor(0xc45100);
         if (pressed)
             fill = fill.darker(118);
         else if (hover)
-            fill = fill.lighter(110);
+            fill = QColor(0xd95c00);
         border = fill;
     } else {
         if (flat && !hover && !pressed && !focus)
             return;
         if (hover || pressed)
-            fill = withAlpha(palette.color(QPalette::Link), pressed ? 48 : 25);
+            fill = withAlpha(palette.color(QPalette::Accent), pressed ? 48 : 25);
         if (flat)
             border = Qt::transparent;
         else if (hover)
-            border = palette.color(QPalette::Link);
+            border = palette.color(QPalette::Accent);
     }
     if (focus)
-        border = palette.color(primary ? QPalette::Text : QPalette::Link);
+        border = palette.color(primary ? QPalette::Text : QPalette::Accent);
     drawSurface(painter, option->rect, fill, border);
 }
 
@@ -261,7 +261,8 @@ void AppStyle::drawPrimitive(PrimitiveElement element, const QStyleOption *optio
     }
     // Row selection already marks the current item. Avoid Fusion's extra cell frame.
     if (element == PE_FrameFocusRect
-        && (qobject_cast<const QTreeView *>(widget) || qobject_cast<const QTableView *>(widget)))
+        && (qobject_cast<const QTreeView *>(widget) || qobject_cast<const QTableView *>(widget)
+            || (qobject_cast<const QAbstractItemView *>(widget) && widget->window()->windowType() == Qt::Popup)))
         return;
     if (element == PE_PanelItemViewItem && option->state.testFlag(State_Selected)) {
         painter->fillRect(option->rect, option->palette.highlight());
@@ -311,9 +312,18 @@ void AppStyle::drawControl(ControlElement element, const QStyleOption *option, Q
         return;
     }
     if (element == CE_MenuItem) {
-        if (const auto *item = qstyleoption_cast<const QStyleOptionMenuItem *>(option);
-            item && item->menuItemType == QStyleOptionMenuItem::Separator) {
+        const auto *item = qstyleoption_cast<const QStyleOptionMenuItem *>(option);
+        if (item && item->menuItemType == QStyleOptionMenuItem::Separator) {
             drawMenuSeparator(item, painter);
+            return;
+        }
+        if (item && item->state.testFlag(State_Selected) && item->state.testFlag(State_Enabled)) {
+            // Fusion outlines the selected item inside its outermost pixel.
+            painter->fillRect(item->rect, item->palette.highlight());
+            painter->save();
+            painter->setClipRect(item->rect.adjusted(1, 1, -1, -1), Qt::IntersectClip);
+            QProxyStyle::drawControl(element, item, painter, widget);
+            painter->restore();
             return;
         }
     }
@@ -326,7 +336,7 @@ void AppStyle::drawControl(ControlElement element, const QStyleOption *option, Q
     if (element == CE_PushButtonLabel && option->state.testFlag(State_Enabled) && isPrimaryButton(widget)) {
         if (const auto *button = qstyleoption_cast<const QStyleOptionButton *>(option)) {
             QStyleOptionButton label(*button);
-            label.palette.setColor(QPalette::ButtonText, button->palette.color(QPalette::HighlightedText));
+            label.palette.setColor(QPalette::ButtonText, Qt::white);
             QProxyStyle::drawControl(element, &label, painter, widget);
             return;
         }
@@ -409,7 +419,7 @@ void AppStyle::drawComplexControl(ComplexControl control, const QStyleOptionComp
                     && spin->stepEnabled.testFlag(up ? QAbstractSpinBox::StepUpEnabled : QAbstractSpinBox::StepDownEnabled);
                 const auto rect = subControlRect(control, spin, part, widget);
                 const bool hot = enabled && spin->activeSubControls.testFlag(part);
-                const QColor color = enabled ? spin->palette.color(hot ? QPalette::Link : QPalette::Text)
+                const QColor color = enabled ? spin->palette.color(hot ? QPalette::Accent : QPalette::Text)
                                              : spin->palette.color(QPalette::Disabled, QPalette::Text);
                 if (hot && spin->state.testFlag(State_Sunken))
                     painter->fillRect(rect, withAlpha(color, 30));
@@ -555,6 +565,9 @@ QSize AppStyle::sizeFromContents(ContentsType type, const QStyleOption *option,
 ///
 int AppStyle::pixelMetric(PixelMetric metric, const QStyleOption *option, const QWidget *widget) const
 {
+    // Fusion paints a one-pixel frame even when its menu layout reserves no space for it.
+    if (metric == PM_MenuPanelWidth && qobject_cast<const QMenu *>(widget))
+        return 1;
     if (metric == PM_MenuButtonIndicator && isToolbarWidget(widget)) {
         const auto *button = qobject_cast<const QToolButton *>(widget);
         if (button && button->popupMode() == QToolButton::MenuButtonPopup)
@@ -770,7 +783,7 @@ void AppStyle::setKeyboardCues(bool on)
 }
 
 ///
-/// \brief Draws a check box as a rounded square: accent-filled with a white tick when checked,
+/// \brief Draws a check box as a rounded square: accent-filled with a contrasting tick when checked,
 ///        outlined when unchecked.
 /// \param option Style option carrying the state, rectangle and palette.
 /// \param painter Painter to draw with.
@@ -876,7 +889,7 @@ void AppStyle::drawAccentButton(const QStyleOption *option, QPainter *painter, c
 }
 
 ///
-/// \brief Joins the selected tab to the table header using the same neutral background.
+/// \brief Marks the active tab without changing the table header colour.
 /// \param option Tab style option.
 /// \param painter Painter to draw with.
 ///
@@ -886,6 +899,7 @@ void AppStyle::drawTabShape(const QStyleOption *option, QPainter *painter) const
     const auto &rect = option->rect;
     if (option->state.testFlag(State_Selected)) {
         painter->fillRect(rect, palette.window());
+        painter->fillRect(rect.left(), rect.bottom() - 1, rect.width(), 2, palette.accent());
         return;
     }
     painter->fillRect(rect, palette.base());
